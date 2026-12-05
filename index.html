@@ -13,7 +13,7 @@
 <body class="bg-slate-100 text-slate-800 min-h-screen pb-20">
 
 <script>
-  const GAS_URL = "https://script.google.com/macros/s/AKfycbzRKuaOz9F37-ikVSthQ8cy2WNUG6DVSaBRM9N6iT6_G8uWAPiiIgFlSD_OTX-jwhf3aA/exec";
+  const GAS_URL = "https://script.google.com/macros/s/AKfycbxD7ZQbcnQVsAV9y9Lt2r1LsYgIiIbvadB7xViSB5i1oiclqozuJCssFELkIjo4KF0xiA/exec";
 </script>
 
   <!-- 頂部導覽列 -->
@@ -75,6 +75,7 @@
         <div class="flex items-center gap-2">
           <label class="text-sm font-bold text-slate-600">日期：</label>
           <input id="targetDate" type="date" onchange="renderDashboard()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-semibold" />
+          <span id="daySignBadge" class="text-xs px-2 py-0.5 rounded font-bold bg-slate-100 text-slate-500"></span>
         </div>
 
         <div class="flex items-center gap-2">
@@ -106,11 +107,11 @@
 
     <!-- 主管專屬工具列 -->
     <div id="adminToolbar" class="hidden bg-amber-50 border border-amber-300 p-3 rounded-xl flex flex-wrap gap-2 justify-between items-center">
-      <span class="text-xs font-bold text-amber-900">主管權限已開啟：可管理員工名單、區域、設備與修正紀錄</span>
+      <span class="text-xs font-bold text-amber-900">主管權限已開啟：三時段（10:00/15:00/18:00）全數完成才可簽核</span>
       <div class="flex gap-2">
         <button type="button" onclick="openManageModal('staff')" class="text-xs bg-blue-800 hover:bg-blue-900 text-white font-bold px-3 py-1.5 rounded-lg">員工名單</button>
         <button type="button" onclick="openManageModal('area')" class="text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg">區域與設備管理</button>
-        <button type="button" onclick="signOffToday()" class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1.5 rounded-lg">當日主管簽核</button>
+        <button type="button" id="signOffDayBtn" onclick="signOffToday()" class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1.5 rounded-lg">當日主管簽核</button>
       </div>
     </div>
 
@@ -123,10 +124,10 @@
       <div id="fridgeGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
     </div>
 
-    <!-- 當日已填寫明細表 -->
+    <!-- 選定日期已填寫明細表 -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
       <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
-        <h3 class="font-bold text-sm text-slate-700">當日測溫明細紀錄</h3>
+        <h3 id="logTableTitle" class="font-bold text-sm text-slate-700">當日測溫明細紀錄</h3>
         <span id="signOffStatus" class="text-xs font-bold text-slate-500"></span>
       </div>
       <div class="overflow-x-auto">
@@ -356,6 +357,8 @@
   </div>
 
 <script>
+  const REQUIRED_SLOTS = ["10:00", "15:00", "18:00"];
+
   const state = {
     role: "staff",
     empId: "",
@@ -763,6 +766,51 @@
     return !!(record && String(record.reason || "").trim() !== "");
   }
 
+  function getDaySlotCompletion(dateVal, areaVal = "ALL") {
+    const targetFridges = (areaVal === "ALL"
+      ? state.fridges
+      : state.fridges.filter(f => f.area === areaVal)
+    ).map(f => String(f.code || "").trim()).filter(c => c !== "");
+
+    if (targetFridges.length === 0) {
+      return { ok: false, message: `【防呆提醒】${dateVal} 沒有可檢查的冰箱設備，無法簽核！` };
+    }
+
+    const dayLogs = state.logs.filter(l => l.date === dateVal);
+    const doneSet = new Set();
+    dayLogs.forEach(l => {
+      const slot = String(l.slot || "").trim();
+      const code = String(l.code || "").trim();
+      if (REQUIRED_SLOTS.includes(slot) && targetFridges.includes(code)) {
+        doneSet.add(`${slot}__${code}`);
+      }
+    });
+
+    const missingDetails = [];
+    let totalMissing = 0;
+    REQUIRED_SLOTS.forEach(slot => {
+      let slotMiss = 0;
+      targetFridges.forEach(code => {
+        if (!doneSet.has(`${slot}__${code}`)) {
+          slotMiss++;
+          totalMissing++;
+        }
+      });
+      if (slotMiss > 0) {
+        missingDetails.push(`${slot}（缺 ${slotMiss} 台）`);
+      }
+    });
+
+    if (totalMissing > 0) {
+      return {
+        ok: false,
+        message: `【防呆提醒】${dateVal} 尚未完成全部三個時段（10:00、15:00、18:00）測溫，無法簽核！\n缺漏時段：${missingDetails.join("、")}`
+      };
+    }
+
+    return { ok: true };
+  }
+
   function renderDashboard() {
     const dateVal = document.getElementById("targetDate").value;
     if (dateVal && dateVal.length >= 7) {
@@ -777,6 +825,23 @@
       : state.fridges.filter(f => f.area === areaVal);
 
     const dayLogs = state.logs.filter(l => l.date === dateVal);
+    const signedManager = dayLogs.find(l => String(l.manager || "").trim() !== "")?.manager || "";
+
+    const dayBadge = document.getElementById("daySignBadge");
+    const signBtn = document.getElementById("signOffDayBtn");
+    if (dateVal) {
+      if (signedManager) {
+        dayBadge.className = "text-xs px-2 py-0.5 rounded font-bold bg-emerald-100 text-emerald-800";
+        dayBadge.textContent = `${dateVal} 已簽核 (${signedManager})`;
+      } else {
+        dayBadge.className = "text-xs px-2 py-0.5 rounded font-bold bg-slate-100 text-slate-500";
+        dayBadge.textContent = `${dateVal} 尚未簽核`;
+      }
+      if (signBtn) {
+        signBtn.textContent = `簽核 ${dateVal}`;
+      }
+    }
+
     const filteredDayLogs = areaVal === "ALL"
       ? dayLogs
       : dayLogs.filter(l => l.area === areaVal);
@@ -847,6 +912,8 @@
       grid.appendChild(card);
     });
 
+    document.getElementById("logTableTitle").textContent = `${dateVal || "當日"} 測溫明細紀錄`;
+
     const tbody = document.getElementById("logTableBody");
     tbody.innerHTML = "";
     filteredDayLogs.forEach(l => {
@@ -897,8 +964,9 @@
       tbody.appendChild(tr);
     });
 
-    const signedManager = dayLogs.find(l => l.manager)?.manager;
-    document.getElementById("signOffStatus").textContent = signedManager ? `主管已簽核：${signedManager}` : "主管尚未簽核";
+    document.getElementById("signOffStatus").textContent = signedManager
+      ? `${dateVal} 主管已簽核：${signedManager}`
+      : `${dateVal} 主管尚未簽核`;
   }
 
   function openTempModal(fridge, existingRecord = null) {
@@ -1074,8 +1142,22 @@
 
   async function signOffToday() {
     const dateVal = document.getElementById("targetDate").value;
-    if (!confirm(`確認以主管「${state.staffDisplayName}」身分簽核 ${dateVal} 的所有測溫紀錄？`)) return;
-    await postData({ action: "SIGN_OFF", date: dateVal, managerName: state.staffDisplayName, pin: state.pin });
+    const areaVal = state.selectedArea;
+    if (!dateVal) return alert("請先選擇要簽核的日期！");
+
+    const check = getDaySlotCompletion(dateVal, areaVal);
+    if (!check.ok) {
+      return alert(check.message);
+    }
+
+    if (!confirm(`確認以主管「${state.staffDisplayName}」身分簽核 ${dateVal} 的測溫紀錄（10:00、15:00、18:00 三時段皆已完成）？`)) return;
+    await postData({
+      action: "SIGN_OFF",
+      date: dateVal,
+      areaFilter: areaVal,
+      managerName: state.staffDisplayName,
+      pin: state.pin
+    });
   }
 
   function openManageModal(tab = "staff") {
