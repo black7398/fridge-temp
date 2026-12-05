@@ -13,7 +13,7 @@
 <body class="bg-slate-100 text-slate-800 min-h-screen pb-20">
 
 <script>
-  const GAS_URL = "https://script.google.com/macros/s/AKfycbxsOMhO8ouGzjtnSl7red8Jxw7scVrindQtqO7vKv2sJBXj6TvE2qoIujPgqDDYyfboxA/exec";
+  const GAS_URL = "https://script.google.com/macros/s/AKfycbzRKuaOz9F37-ikVSthQ8cy2WNUG6DVSaBRM9N6iT6_G8uWAPiiIgFlSD_OTX-jwhf3aA/exec";
 </script>
 
   <!-- 頂部導覽列 -->
@@ -136,7 +136,7 @@
               <th class="p-2.5">時段</th>
               <th class="p-2.5">區域 / 冰箱</th>
               <th class="p-2.5">冰箱 / 品溫</th>
-              <th class="p-2.5">異常 / 20分複測</th>
+              <th class="p-2.5">異常 / 20分複測（冰/品）</th>
               <th class="p-2.5">填寫人（簽名）</th>
               <th class="p-2.5">操作</th>
             </tr>
@@ -219,11 +219,18 @@
             <option value="C: 其它">C: 其它</option>
           </select>
         </div>
-        <div>
-          <label class="block text-xs font-bold text-red-800 mb-1">20分鐘後複測溫度 (°C)</label>
-          <input id="inputRetest" type="number" step="0.1" oninput="checkTempAlert()" placeholder="20分鐘後確認回復正常再填入" class="w-full px-2.5 py-1.5 text-sm border border-red-300 rounded bg-white" />
-          <p id="retestStatusHint" class="text-[11px] font-bold mt-1"></p>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-red-800 mb-1">20分複測 - 冰箱 (°C)</label>
+            <input id="inputRetest" type="number" step="0.1" oninput="checkTempAlert()" placeholder="複測冰溫" class="w-full px-2.5 py-1.5 text-sm border border-red-300 rounded bg-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-red-800 mb-1">20分複測 - 品溫 (°C)</label>
+            <input id="inputRetestProduct" type="number" step="0.1" oninput="checkTempAlert()" placeholder="複測品溫" class="w-full px-2.5 py-1.5 text-sm border border-red-300 rounded bg-white" />
+          </div>
         </div>
+        <p id="retestStatusHint" class="text-[11px] font-bold"></p>
       </div>
 
       <div>
@@ -519,6 +526,20 @@
     return val > max;
   }
 
+  function hasValue(v) {
+    return v !== "" && v !== null && v !== undefined && !isNaN(parseFloat(v));
+  }
+
+  function formatRetestLabel(record) {
+    const hasFridge = hasValue(record.retestTemp);
+    const hasProd = hasValue(record.retestProductTemp);
+    if (!hasFridge && !hasProd) return "";
+    const parts = [];
+    if (hasFridge) parts.push(`複測冰:${record.retestTemp}°C`);
+    if (hasProd) parts.push(`複測品:${record.retestProductTemp}°C`);
+    return parts.join(" / ");
+  }
+
   function switchLoginRole(role) {
     state.role = role;
     document.getElementById("tabStaff").className = role === "staff"
@@ -593,7 +614,6 @@
     renderDashboard();
     syncStaffSignatureUI();
 
-    // 若一般員工尚未建立手寫簽名檔，登入後立即跳出簽名板（簽一次即永久儲存）
     if (state.role === "staff" && !state.userSignature) {
       openSignatureModal(false);
     }
@@ -707,13 +727,15 @@
 
     const headers = [
       "紀錄ID", "日期", "星期", "時段", "所屬區域", "冰箱代碼", "冰箱名稱",
-      "冰箱溫度(°C)", "品溫溫度(°C)", "是否超標", "異常代碼", "20分鐘複測溫度",
+      "冰箱溫度(°C)", "品溫溫度(°C)", "是否超標", "異常代碼",
+      "20分鐘複測冰箱溫度", "20分鐘複測品溫溫度",
       "填寫人", "備註/矯正措施", "主管簽核", "最後更新時間"
     ];
 
     const rows = matched.map(l => [
       l.id, l.date, l.day, l.slot, l.area, l.code, l.name,
-      l.temp, l.productTemp, l.isAlert, l.reason, l.retestTemp,
+      l.temp, l.productTemp, l.isAlert, l.reason,
+      l.retestTemp, l.retestProductTemp,
       l.staff, l.note, l.manager, l.updatedAt
     ].map(escapeCSV).join(","));
 
@@ -731,14 +753,10 @@
   }
 
   function formatTempSummary(record) {
-    const prod = (record.productTemp === "" || record.productTemp === null || record.productTemp === undefined)
-      ? "-"
-      : `${record.productTemp}°C`;
+    const prod = hasValue(record.productTemp) ? `${record.productTemp}°C` : "-";
     const base = `${record.temp}°C / 品:${prod}`;
-    if (record.retestTemp !== "" && record.retestTemp !== null && record.retestTemp !== undefined) {
-      return `${base} / 複:${record.retestTemp}°C`;
-    }
-    return base;
+    const retestLabel = formatRetestLabel(record);
+    return retestLabel ? `${base} / ${retestLabel}` : base;
   }
 
   function hasExceptionCode(record) {
@@ -832,11 +850,15 @@
     const tbody = document.getElementById("logTableBody");
     tbody.innerHTML = "";
     filteredDayLogs.forEach(l => {
-      const prodDisplay = (l.productTemp === "" || l.productTemp === null || l.productTemp === undefined) ? "-" : `${l.productTemp}°C`;
+      const prodDisplay = hasValue(l.productTemp) ? `${l.productTemp}°C` : "-";
       const isRowAlert = String(l.isAlert || "") === "超標";
       const isRowRecovered = String(l.isAlert || "").includes("已複測");
       const rowCanStaffEdit = hasExceptionCode(l);
       const sigUrl = getSignatureByStaffLabel(l.staff);
+
+      const retestLines = [];
+      if (hasValue(l.retestTemp)) retestLines.push(`<span class="text-blue-800 font-semibold block">複測冰:${l.retestTemp}°C</span>`);
+      if (hasValue(l.retestProductTemp)) retestLines.push(`<span class="text-indigo-800 font-semibold block">複測品:${l.retestProductTemp}°C</span>`);
 
       const tr = document.createElement("tr");
       tr.className = isRowAlert ? "bg-red-50/60" : (isRowRecovered ? "bg-amber-50/50" : "");
@@ -868,7 +890,7 @@
           <div class="text-slate-700 font-semibold">品溫：${prodDisplay}</div>
           <div class="text-[11px]">${l.isAlert || ""}</div>
         </td>
-        <td class="p-2.5">${l.reason ? `<span class="text-red-700 font-bold block">${l.reason}</span>` : "-"}${l.retestTemp !== "" && l.retestTemp !== undefined ? `<span class="text-blue-800 font-semibold">複測:${l.retestTemp}°C</span>` : ""}</td>
+        <td class="p-2.5">${l.reason ? `<span class="text-red-700 font-bold block">${l.reason}</span>` : "-"}${retestLines.join("")}</td>
         <td class="p-2.5">${staffCellHtml}</td>
         <td class="p-2.5 space-x-1 whitespace-nowrap">${actionButtons.join(" ") || "-"}</td>
       `;
@@ -907,13 +929,10 @@
     document.getElementById("modalAreaInfo").textContent = `區域：${document.getElementById("modalFridgeArea").value || "未分類"}`;
 
     document.getElementById("inputTemp").value = existingRecord ? existingRecord.temp : "";
-    document.getElementById("inputProductTemp").value = (existingRecord && existingRecord.productTemp !== "" && existingRecord.productTemp !== undefined)
-      ? existingRecord.productTemp
-      : "";
+    document.getElementById("inputProductTemp").value = hasValue(existingRecord?.productTemp) ? existingRecord.productTemp : "";
     document.getElementById("inputReason").value = existingRecord ? existingRecord.reason : "";
-    document.getElementById("inputRetest").value = (existingRecord && existingRecord.retestTemp !== "" && existingRecord.retestTemp !== undefined)
-      ? existingRecord.retestTemp
-      : "";
+    document.getElementById("inputRetest").value = hasValue(existingRecord?.retestTemp) ? existingRecord.retestTemp : "";
+    document.getElementById("inputRetestProduct").value = hasValue(existingRecord?.retestProductTemp) ? existingRecord.retestProductTemp : "";
     document.getElementById("inputNote").value = existingRecord ? existingRecord.note : "";
 
     const lockInitialFields = isReopenException;
@@ -921,7 +940,6 @@
     document.getElementById("inputProductTemp").disabled = lockInitialFields;
     document.getElementById("inputReason").disabled = lockInitialFields;
 
-    // 顯示目前簽名預覽
     const showSigPreview = !!(state.role === "staff" && state.userSignature);
     document.getElementById("modalSigPreviewBox").classList.toggle("hidden", !showSigPreview);
     if (showSigPreview) {
@@ -948,8 +966,11 @@
     const fridgeVal = parseFloat(document.getElementById("inputTemp").value);
     const prodVal = parseFloat(document.getElementById("inputProductTemp").value);
     const reasonVal = document.getElementById("inputReason").value;
+
     const rawRetest = document.getElementById("inputRetest").value.trim();
     const retestVal = rawRetest === "" ? null : parseFloat(rawRetest);
+    const rawRetestProd = document.getElementById("inputRetestProduct").value.trim();
+    const retestProdVal = rawRetestProd === "" ? null : parseFloat(rawRetestProd);
 
     const type = document.getElementById("modalFridgeType").value || "冷藏";
     const rawMin = document.getElementById("modalMinTemp").value;
@@ -959,20 +980,23 @@
     const fridgeConfig = { type, minTemp: minVal, maxTemp: maxVal };
     const fridgeAlert = !isNaN(fridgeVal) && isTempOutOfRange(fridgeVal, fridgeConfig);
     const prodAlert = !isNaN(prodVal) && isTempOutOfRange(prodVal, fridgeConfig);
-    const showAlertBox = fridgeAlert || prodAlert || reasonVal !== "" || rawRetest !== "";
+    const showAlertBox = fridgeAlert || prodAlert || reasonVal !== "" || rawRetest !== "" || rawRetestProd !== "";
     document.getElementById("alertBox").classList.toggle("hidden", !showAlertBox);
 
     const hintEl = document.getElementById("retestStatusHint");
-    if (retestVal !== null && !isNaN(retestVal)) {
-      if (!isTempOutOfRange(retestVal, fridgeConfig)) {
-        hintEl.className = "text-[11px] font-bold mt-1 text-emerald-700";
+    const hasAnyRetest = (retestVal !== null && !isNaN(retestVal)) || (retestProdVal !== null && !isNaN(retestProdVal));
+    if (hasAnyRetest) {
+      const retestFridgeBad = retestVal !== null && !isNaN(retestVal) && isTempOutOfRange(retestVal, fridgeConfig);
+      const retestProdBad = retestProdVal !== null && !isNaN(retestProdVal) && isTempOutOfRange(retestProdVal, fridgeConfig);
+      if (!retestFridgeBad && !retestProdBad) {
+        hintEl.className = "text-[11px] font-bold text-emerald-700";
         hintEl.textContent = "✓ 複測溫度已回復正常範圍，儲存後將標記為「正常(已複測)」";
       } else {
-        hintEl.className = "text-[11px] font-bold mt-1 text-red-700";
-        hintEl.textContent = "✕ 複測溫度仍超出標準範圍，請持續追蹤並於備註填寫矯正措施";
+        hintEl.className = "text-[11px] font-bold text-red-700";
+        hintEl.textContent = "✕ 複測溫度仍有超出標準範圍，請持續追蹤並於備註填寫矯正措施";
       }
     } else {
-      hintEl.className = "text-[11px] font-bold mt-1 text-slate-500";
+      hintEl.className = "text-[11px] font-bold text-slate-500";
       hintEl.textContent = "";
     }
   }
@@ -981,8 +1005,11 @@
     const tempVal = parseFloat(document.getElementById("inputTemp").value);
     const rawProd = document.getElementById("inputProductTemp").value.trim();
     const prodVal = rawProd === "" ? null : parseFloat(rawProd);
+
     const rawRetest = document.getElementById("inputRetest").value.trim();
     const retestVal = rawRetest === "" ? null : parseFloat(rawRetest);
+    const rawRetestProd = document.getElementById("inputRetestProduct").value.trim();
+    const retestProdVal = rawRetestProd === "" ? null : parseFloat(rawRetestProd);
 
     const type = document.getElementById("modalFridgeType").value || "冷藏";
     const rawMin = document.getElementById("modalMinTemp").value;
@@ -991,7 +1018,8 @@
 
     if (isNaN(tempVal)) return alert("請輸入有效的冰箱溫度數值！");
     if (rawProd !== "" && isNaN(prodVal)) return alert("品溫溫度格式不正確，請輸入數字或留空！");
-    if (rawRetest !== "" && isNaN(retestVal)) return alert("複測溫度格式不正確，請輸入數字或留空！");
+    if (rawRetest !== "" && isNaN(retestVal)) return alert("20分複測冰箱溫度格式不正確，請輸入數字或留空！");
+    if (rawRetestProd !== "" && isNaN(retestProdVal)) return alert("20分複測品溫溫度格式不正確，請輸入數字或留空！");
 
     const fridgeConfig = { type, minTemp: minVal, maxTemp: maxVal };
     const initialOutOfRange = isTempOutOfRange(tempVal, fridgeConfig) || (prodVal !== null && isTempOutOfRange(prodVal, fridgeConfig));
@@ -1001,8 +1029,11 @@
     let isAlert = initialOutOfRange;
     let statusText = initialOutOfRange ? "超標" : "正常";
 
-    if (retestVal !== null && reason) {
-      if (!isTempOutOfRange(retestVal, fridgeConfig)) {
+    const hasAnyRetest = (retestVal !== null && !isNaN(retestVal)) || (retestProdVal !== null && !isNaN(retestProdVal));
+    if (hasAnyRetest && reason) {
+      const retestFridgeBad = retestVal !== null && !isNaN(retestVal) && isTempOutOfRange(retestVal, fridgeConfig);
+      const retestProdBad = retestProdVal !== null && !isNaN(retestProdVal) && isTempOutOfRange(retestProdVal, fridgeConfig);
+      if (!retestFridgeBad && !retestProdBad) {
         isAlert = false;
         statusText = "正常(已複測)";
       } else {
@@ -1027,6 +1058,7 @@
       statusText: statusText,
       reason: reason,
       retestTemp: retestVal === null ? "" : retestVal,
+      retestProductTemp: retestProdVal === null ? "" : retestProdVal,
       staff: state.staffDisplayName,
       note: document.getElementById("inputNote").value
     };
