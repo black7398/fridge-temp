@@ -13,10 +13,9 @@
 <body class="bg-slate-100 text-slate-800 min-h-screen pb-20">
 
 <script>
-  const GAS_URL = "https://script.google.com/macros/s/AKfycbxcqzCjinrtHuidPkqDG0K_IeZG0s9xU3F3SiVZamP182xn5IKAWqEJgqM4pMM5IPI5Pg/exec";
+  const GAS_URL = "https://script.google.com/macros/s/AKfycbwSDbfVK1Nh5fnsRjYTW1BaKAUYwT9dhc6eoMicKwI7C3hYTolOHQjID91uOtzV3-cJAg/exec";
 </script>
 
-  <!-- 頂部導覽列 -->
   <header class="bg-blue-900 text-white shadow-md sticky top-0 z-30">
     <div class="max-w-3xl mx-auto px-4 py-3 flex justify-between items-center">
       <div>
@@ -31,7 +30,6 @@
     </div>
   </header>
 
-  <!-- 1. 登入畫面 -->
   <main id="loginView" class="max-w-md mx-auto mt-10 px-4">
     <div class="bg-white rounded-xl shadow-md p-6 border border-slate-200">
       <h2 class="text-xl font-bold text-center mb-6 text-slate-800">人員登入系統</h2>
@@ -57,10 +55,7 @@
     </div>
   </main>
 
-  <!-- 2. 主操作畫面 -->
   <main id="appView" class="hidden max-w-3xl mx-auto px-4 mt-4 space-y-4">
-
-    <!-- 員工已存簽名檔狀態列 -->
     <div id="staffSigBanner" class="hidden bg-white px-4 py-2.5 rounded-xl shadow-sm border border-slate-200 flex items-center justify-between gap-3">
       <div class="flex items-center gap-3">
         <span class="text-xs font-bold text-slate-600">已登錄手寫簽名檔：</span>
@@ -69,7 +64,6 @@
       <button type="button" onclick="openSignatureModal(true)" class="text-xs text-blue-700 font-bold hover:underline">修改簽名檔</button>
     </div>
 
-    <!-- 日期、區域與時段選擇列 -->
     <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
       <div class="flex flex-wrap gap-3 items-center justify-between">
         <div class="flex items-center gap-2">
@@ -94,7 +88,6 @@
           <button type="button" onclick="selectSlot('18:00')" data-slot="18:00" class="slot-btn px-3 py-1.5 rounded-lg text-sm font-bold border">18:00</button>
         </div>
 
-        <!-- 依月份匯出區塊 -->
         <div class="flex items-center gap-1.5">
           <label for="exportMonth" class="text-xs font-bold text-slate-600">匯出月份：</label>
           <input id="exportMonth" type="month" class="border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-700" />
@@ -105,7 +98,6 @@
       </div>
     </div>
 
-    <!-- 主管專屬工具列 -->
     <div id="adminToolbar" class="hidden bg-amber-50 border border-amber-300 p-3 rounded-xl flex flex-wrap gap-2 justify-between items-center">
       <span class="text-xs font-bold text-amber-900">主管權限已開啟：三時段（10:00/15:00/18:00）全數完成才可簽核</span>
       <div class="flex gap-2">
@@ -115,7 +107,6 @@
       </div>
     </div>
 
-    <!-- 冰箱卡片清單 -->
     <div>
       <div class="flex justify-between items-center mb-2">
         <h2 class="text-base font-bold text-slate-800">設備測溫狀態（點擊卡片填寫；有異常代碼可再次補填複測）</h2>
@@ -124,7 +115,6 @@
       <div id="fridgeGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
     </div>
 
-    <!-- 選定日期已填寫明細表 -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
       <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
         <h3 id="logTableTitle" class="font-bold text-sm text-slate-700">當日測溫明細紀錄</h3>
@@ -148,7 +138,6 @@
     </div>
   </main>
 
-  <!-- 2.5 員工手寫簽名板彈窗（首次登入必須建立，之後自動帶入） -->
   <div id="signatureModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-xl max-w-md w-full p-5 shadow-2xl space-y-4">
       <div class="flex justify-between items-center border-b pb-2">
@@ -174,7 +163,6 @@
     </div>
   </div>
 
-  <!-- 3. 測溫填寫 / 複測補填 / 主管修改彈窗 -->
   <div id="tempModal" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
     <div class="bg-white rounded-xl max-w-md w-full p-5 shadow-xl space-y-4">
       <div class="flex justify-between items-center border-b pb-2">
@@ -239,7 +227,6 @@
         <input id="inputNote" type="text" placeholder="選填" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
       </div>
 
-      <!-- 送出前簽名確認預覽 -->
       <div id="modalSigPreviewBox" class="hidden bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between">
         <span class="text-xs font-bold text-slate-600">填寫人手寫簽名：</span>
         <img id="modalSigPreviewImg" alt="簽名預覽" class="h-8 max-w-[130px] object-contain" />
@@ -252,7 +239,6 @@
     </div>
   </div>
 
-  <!-- 4. 主管：員工名單 / 區域與設備管理彈窗 -->
   <div id="manageModal" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
     <div class="bg-white rounded-xl max-w-lg w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
       <div class="flex justify-between items-center border-b pb-2">
@@ -266,7 +252,6 @@
         <button type="button" id="subTabFridge" onclick="switchManageTab('fridge')" class="flex-1 py-1.5 text-xs sm:text-sm font-bold rounded-md text-slate-600">冰箱設備設定</button>
       </div>
 
-      <!-- 員工名單面板 -->
       <div id="staffManagePanel" class="hidden space-y-3">
         <div class="bg-slate-50 p-3 rounded-lg border space-y-2">
           <p class="text-xs font-bold text-slate-700">新增/更新員工名單（僅名單內啟用編號可登入）</p>
@@ -276,21 +261,17 @@
           </div>
           <button type="button" onclick="addStaff()" class="w-full bg-blue-900 hover:bg-blue-800 text-white text-sm font-bold py-2 rounded">+ 加入員工名單</button>
         </div>
-
         <div class="divide-y text-sm border rounded-lg px-3 bg-white" id="adminStaffList"></div>
       </div>
 
-      <!-- 區域管理面板 -->
       <div id="areaManagePanel" class="space-y-3">
         <div class="bg-slate-50 p-3 rounded-lg border flex gap-2">
           <input id="newAreaName" type="text" placeholder="輸入新區域名稱（例：熟食備餐區）" class="flex-1 px-2.5 py-1.5 text-sm border rounded bg-white" />
           <button type="button" onclick="addArea()" class="bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold px-3.5 py-1.5 rounded whitespace-nowrap">+ 新增區域</button>
         </div>
-
         <div class="divide-y text-sm border rounded-lg px-3 bg-white" id="adminAreaList"></div>
       </div>
 
-      <!-- 冰箱設備面板 -->
       <div id="fridgeManagePanel" class="hidden space-y-3">
         <div class="bg-slate-50 p-3 rounded-lg border space-y-2">
           <p class="text-xs font-bold text-slate-700">新增冰箱設備</p>
@@ -313,7 +294,6 @@
 
         <div class="divide-y text-sm border rounded-lg px-3 bg-white" id="adminFridgeList"></div>
 
-        <!-- 編輯既有冰箱區塊（改區域、代碼、名稱、溫層） -->
         <div id="editFridgeBox" class="hidden bg-amber-50 border border-amber-300 p-3.5 rounded-lg space-y-2.5">
           <div class="flex justify-between items-center">
             <p class="text-xs font-extrabold text-amber-900">修改設備資料：<span id="editingFridgeBadge"></span></p>
@@ -351,13 +331,18 @@
     </div>
   </div>
 
-  <!-- Loading 遮罩 -->
   <div id="loadingOverlay" class="hidden fixed inset-0 bg-white/70 z-50 flex items-center justify-center">
     <div class="bg-slate-900 text-white px-5 py-3 rounded-full text-sm font-bold shadow-lg">資料同步中...</div>
   </div>
 
 <script>
   const REQUIRED_SLOTS = ["10:00", "15:00", "18:00"];
+  const CSV_HEADERS = [
+    "紀錄ID", "日期", "星期", "時段", "所屬區域", "冰箱代碼", "冰箱名稱",
+    "冰箱溫度(°C)", "品溫溫度(°C)", "是否超標", "異常代碼",
+    "20分鐘複測冰箱溫度", "20分鐘複測品溫溫度",
+    "填寫人", "備註/矯正措施", "主管簽核", "最後更新時間"
+  ];
 
   const state = {
     role: "staff",
@@ -384,7 +369,6 @@
   document.getElementById("targetDate").value = getTodayLocalStr();
   document.getElementById("exportMonth").value = getTodayLocalStr().slice(0, 7);
 
-  // === 手寫簽名板邏輯 ===
   let sigDrawing = false;
   let sigHasStroke = false;
 
@@ -503,7 +487,6 @@
     return matched ? (matched.signature || "") : "";
   }
 
-  // === 溫層與基本工具 ===
   function getRangeByType(type) {
     return type === "冷藏" ? { minTemp: 0, maxTemp: 6 } : { minTemp: null, maxTemp: -18 };
   }
@@ -728,13 +711,6 @@
       return alert(`查無「${monthVal}」${areaVal === "ALL" ? "" : `（${areaVal}）`} 的測溫紀錄可匯出！`);
     }
 
-    const headers = [
-      "紀錄ID", "日期", "星期", "時段", "所屬區域", "冰箱代碼", "冰箱名稱",
-      "冰箱溫度(°C)", "品溫溫度(°C)", "是否超標", "異常代碼",
-      "20分鐘複測冰箱溫度", "20分鐘複測品溫溫度",
-      "填寫人", "備註/矯正措施", "主管簽核", "最後更新時間"
-    ];
-
     const rows = matched.map(l => [
       l.id, l.date, l.day, l.slot, l.area, l.code, l.name,
       l.temp, l.productTemp, l.isAlert, l.reason,
@@ -742,7 +718,7 @@
       l.staff, l.note, l.manager, l.updatedAt
     ].map(escapeCSV).join(","));
 
-    const csvContent = "\uFEFF" + [headers.map(escapeCSV).join(","), ...rows].join("\r\n");
+    const csvContent = "\uFEFF" + [CSV_HEADERS.map(escapeCSV).join(","), ...rows].join("\r\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const areaLabel = areaVal === "ALL" ? "全部區域" : areaVal;
