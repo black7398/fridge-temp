@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TAS 冷凍/冷藏冰箱測溫管理系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen pb-20">
+
+<script>
+  // ★ 請貼上步驟一部署完成的 Google Apps Script 網址 ★
+  const GAS_URL = "https://script.google.com/macros/s/AKfycbz2hVUcD63iI_Cc0_P-8Fkl5uYIh3PNQt2CdWbntae_phhIO99PPkBuoU3jeXjWym800w/exec";
+</script>
+
+  <!-- 頂部導覽列 -->
+  <header class="bg-blue-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex justify-between items-center">
+      <div>
+        <h1 class="text-lg font-bold tracking-wide">TAS 冰箱及產品測溫表</h1>
+        <p class="text-xs text-blue-200">QT-P-02-02 V1.1 | 冷藏 ≤6°C / 冷凍 ≤-18°C</p>
+      </div>
+      <div id="userBadge" class="hidden flex items-center gap-2">
+        <span id="roleTag" class="text-xs px-2 py-1 rounded font-semibold bg-amber-400 text-slate-900"></span>
+        <button onclick="logout()" class="text-xs bg-blue-800 hover:bg-blue-700 px-2.5 py-1.5 rounded border border-blue-600">登出</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 1. 登入畫面 -->
+  <main id="loginView" class="max-w-md mx-auto mt-10 px-4">
+    <div class="bg-white rounded-xl shadow-md p-6 border border-slate-200">
+      <h2 class="text-xl font-bold text-center mb-6 text-slate-800">人員登入系統</h2>
+      
+      <div class="flex rounded-lg bg-slate-100 p-1 mb-5">
+        <button id="tabStaff" onclick="switchLoginRole('staff')" class="flex-1 py-2 text-sm font-bold rounded-md bg-white shadow text-blue-900">一般員工填寫</button>
+        <button id="tabAdmin" onclick="switchLoginRole('admin')" class="flex-1 py-2 text-sm font-bold rounded-md text-slate-500">主管管理模式</button>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">測溫人 / 主管姓名</label>
+          <input id="loginName" type="text" placeholder="請輸入姓名或工號" class="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+        </div>
+
+        <div id="pinField" class="hidden">
+          <label class="block text-sm font-medium text-slate-700 mb-1">主管專屬 PIN 碼</label>
+          <input id="loginPin" type="password" inputmode="numeric" placeholder="請輸入主管密碼" class="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+        </div>
+
+        <button onclick="handleLogin()" class="w-full bg-blue-900 hover:bg-blue-800 text-white font-bold py-3 rounded-lg shadow transition">進入測溫系統</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- 2. 主操作畫面 -->
+  <main id="appView" class="hidden max-w-3xl mx-auto px-4 mt-4 space-y-4">
+    
+    <!-- 日期與時段選擇列 -->
+    <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap gap-3 items-center justify-between">
+      <div class="flex items-center gap-2">
+        <label class="text-sm font-bold text-slate-600">日期：</label>
+        <input id="targetDate" type="date" onchange="renderDashboard()" class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-semibold" />
+      </div>
+      <div class="flex gap-1.5" id="slotButtons">
+        <button onclick="selectSlot('10:00')" data-slot="10:00" class="slot-btn px-3 py-1.5 rounded-lg text-sm font-bold border">10:00</button>
+        <button onclick="selectSlot('15:00')" data-slot="15:00" class="slot-btn px-3 py-1.5 rounded-lg text-sm font-bold border">15:00</button>
+        <button onclick="selectSlot('18:00')" data-slot="18:00" class="slot-btn px-3 py-1.5 rounded-lg text-sm font-bold border">18:00</button>
+      </div>
+    </div>
+
+    <!-- 主管專屬工具列 -->
+    <div id="adminToolbar" class="hidden bg-amber-50 border border-amber-300 p-3 rounded-xl flex flex-wrap gap-2 justify-between items-center">
+      <span class="text-xs font-bold text-amber-900">主管權限已開啟：可新增/修改/刪除設備與紀錄</span>
+      <div class="flex gap-2">
+        <button onclick="openFridgeModal()" class="text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-lg">+ 冰箱設備管理</button>
+        <button onclick="signOffToday()" class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-3 py-1.5 rounded-lg">當日主管簽核</button>
+      </div>
+    </div>
+
+    <!-- 冰箱卡片清單（員工直接點選填寫） -->
+    <div>
+      <div class="flex justify-between items-center mb-2">
+        <h2 class="text-base font-bold text-slate-800">設備測溫狀態（點擊卡片填寫）</h2>
+        <button onclick="fetchData()" class="text-xs text-blue-700 font-semibold hover:underline">↻ 重新整理資料</button>
+      </div>
+      <div id="fridgeGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"></div>
+    </div>
+
+    <!-- 當日已填寫明細表 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
+        <h3 class="font-bold text-sm text-slate-700">當日測溫明細紀錄</h3>
+        <span id="signOffStatus" class="text-xs font-bold text-slate-500"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-100 text-slate-600 border-b">
+            <tr>
+              <th class="p-2.5">時段</th>
+              <th class="p-2.5">冰箱代碼/名稱</th>
+              <th class="p-2.5">溫度</th>
+              <th class="p-2.5">異常/複測</th>
+              <th class="p-2.5">測溫人</th>
+              <th class="p-2.5 admin-col hidden">主管操作</th>
+            </tr>
+          </thead>
+          <tbody id="logTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- 3. 測溫填寫 / 主管修改彈窗 -->
+  <div id="tempModal" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-md w-full p-5 shadow-xl space-y-4">
+      <div class="flex justify-between items-center border-b pb-2">
+        <h3 id="modalTitle" class="font-bold text-lg text-slate-800">填寫溫度</h3>
+        <button onclick="closeTempModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+      </div>
+
+      <input type="hidden" id="editLogId" />
+      <input type="hidden" id="modalFridgeCode" />
+      <input type="hidden" id="modalFridgeName" />
+      <input type="hidden" id="modalMaxTemp" />
+
+      <div class="text-xs bg-slate-100 p-2.5 rounded-lg text-slate-600 flex justify-between">
+        <span id="modalSlotInfo"></span>
+        <span id="modalLimitInfo" class="font-bold text-blue-800"></span>
+      </div>
+
+      <div>
+        <label class="block text-sm font-bold text-slate-700 mb-1">產品/冰箱溫度 (°C) *</label>
+        <input id="inputTemp" type="number" step="0.1" oninput="checkTempAlert()" placeholder="例：3.5 或 -19.2" class="w-full px-3 py-2.5 text-lg font-bold border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+      </div>
+
+      <!-- 超標自動展開區塊 -->
+      <div id="alertBox" class="hidden bg-red-50 border border-red-300 rounded-lg p-3 space-y-3">
+        <p class="text-xs font-bold text-red-700">⚠️ 溫度超過標準值！請依食安規範填寫異常代碼：</p>
+        <div>
+          <label class="block text-xs font-bold text-red-800 mb-1">異常代碼 *</label>
+          <select id="inputReason" class="w-full px-2.5 py-2 text-sm border border-red-300 rounded bg-white">
+            <option value="">-- 請選擇異常原因 --</option>
+            <option value="A: 進貨">A: 進貨</option>
+            <option value="B: 除霜">B: 除霜</option>
+            <option value="C: 其它">C: 其它</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-red-800 mb-1">20分鐘後複測溫度 (°C)</label>
+          <input id="inputRetest" type="number" step="0.1" placeholder="20分鐘後確認正常再補填" class="w-full px-2.5 py-1.5 text-sm border border-red-300 rounded bg-white" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">備註 / 矯正措施（若設備故障或移貨請註明）</label>
+        <input id="inputNote" type="text" placeholder="選填" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+      </div>
+
+      <div class="flex gap-2 pt-2">
+        <button onclick="closeTempModal()" class="flex-1 py-2.5 rounded-lg border border-slate-300 font-bold text-slate-600">取消</button>
+        <button id="saveTempBtn" onclick="submitTemp()" class="flex-1 py-2.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-bold">確認送出</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. 主管設備管理彈窗 -->
+  <div id="fridgeModal" class="hidden fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl max-w-lg w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex justify-between items-center border-b pb-2">
+        <h3 class="font-bold text-lg text-slate-800">冰箱設備管理（主管權限）</h3>
+        <button onclick="closeFridgeModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
+      </div>
+
+      <!-- 新增冰箱表單 -->
+      <div class="bg-slate-50 p-3 rounded-lg border space-y-2">
+        <p class="text-xs font-bold text-slate-700">新增冰箱設備</p>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="newCode" type="text" placeholder="代碼 (例: 5-19)" class="px-2.5 py-1.5 text-sm border rounded" />
+          <input id="newName" type="text" placeholder="名稱 (例: 臥櫃冷凍)" class="px-2.5 py-1.5 text-sm border rounded" />
+          <select id="newType" onchange="autoSetMaxTemp()" class="px-2.5 py-1.5 text-sm border rounded bg-white">
+            <option value="冷凍">冷凍 (≤ -18°C)</option>
+            <option value="冷藏">冷藏 (≤ 6°C)</option>
+          </select>
+          <input id="newMaxTemp" type="number" step="0.1" value="-18" placeholder="上限溫度" class="px-2.5 py-1.5 text-sm border rounded" />
+        </div>
+        <button onclick="addFridge()" class="w-full bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold py-2 rounded">新增至清單</button>
+      </div>
+
+      <!-- 現有設備列表 -->
+      <div class="divide-y text-sm" id="adminFridgeList"></div>
+    </div>
+  </div>
+
+  <!-- Loading 遮罩 -->
+  <div id="loadingOverlay" class="hidden fixed inset-0 bg-white/70 z-50 flex items-center justify-center">
+    <div class="bg-slate-900 text-white px-5 py-3 rounded-full text-sm font-bold shadow-lg">資料同步中...</div>
+  </div>
+
+<script>
+  let state = {
+    role: "staff", // 'staff' or 'admin'
+    userName: "",
+    pin: "",
+    selectedSlot: "10:00",
+    fridges: [],
+    logs: []
+  };
+
+  // 初始化日期為今天
+  document.getElementById("targetDate").value = new Date().toISOString().split("T")[0];
+
+  function switchLoginRole(role) {
+    state.role = role;
+    document.getElementById("tabStaff").className = role === "staff"
+      ? "flex-1 py-2 text-sm font-bold rounded-md bg-white shadow text-blue-900"
+      : "flex-1 py-2 text-sm font-bold rounded-md text-slate-500";
+    document.getElementById("tabAdmin").className = role === "admin"
+      ? "flex-1 py-2 text-sm font-bold rounded-md bg-white shadow text-amber-700"
+      : "flex-1 py-2 text-sm font-bold rounded-md text-slate-500";
+    document.getElementById("pinField").classList.toggle("hidden", role === "staff");
+  }
+
+  async function handleLogin() {
+    const name = document.getElementById("loginName").value.trim();
+    const pin = document.getElementById("loginPin").value.trim();
+    if (!name) return alert("請輸入姓名或工號！");
+    if (state.role === "admin" && !pin) return alert("請輸入主管 PIN 碼！");
+
+    state.userName = name;
+    state.pin = pin;
+
+    document.getElementById("loginView").classList.add("hidden");
+    document.getElementById("appView").classList.remove("hidden");
+    document.getElementById("userBadge").classList.remove("hidden");
+    document.getElementById("roleTag").textContent = state.role === "admin" ? `主管：${name}` : `員工：${name}`;
+    
+    // 依角色顯示/隱藏主管功能
+    const isAdmin = state.role === "admin";
+    document.getElementById("adminToolbar").classList.toggle("hidden", !isAdmin);
+    document.querySelectorAll(".admin-col").forEach(el => el.classList.toggle("hidden", !isAdmin));
+
+    selectSlot(getCurrentDefaultSlot());
+    await fetchData();
+  }
+
+  function logout() {
+    location.reload();
+  }
+
+  function getCurrentDefaultSlot() {
+    const hr = new Date().getHours();
+    if (hr < 13) return "10:00";
+    if (hr < 17) return "15:00";
+    return "18:00";
+  }
+
+  function selectSlot(slot) {
+    state.selectedSlot = slot;
+    document.querySelectorAll(".slot-btn").forEach(btn => {
+      const active = btn.dataset.slot === slot;
+      btn.className = active
+        ? "slot-btn px-3 py-1.5 rounded-lg text-sm font-bold border bg-blue-900 text-white border-blue-900"
+        : "slot-btn px-3 py-1.5 rounded-lg text-sm font-bold border bg-white text-slate-600 border-slate-300";
+    });
+    renderDashboard();
+  }
+
+  async function fetchData() {
+    if (GAS_URL.includes("請在這裡貼上")) {
+      alert("請先在程式碼第 11 行設定你的 Google Apps Script 網址！");
+      return;
+    }
+    showLoading(true);
+    try {
+      const res = await fetch(GAS_URL);
+      const data = await res.json();
+      state.fridges = data.fridges || [];
+      state.logs = data.logs || [];
+      renderDashboard();
+    } catch (err) {
+      alert("讀取資料失敗，請確認 GAS 部署權限是否設為「所有人」。");
+    }
+    showLoading(false);
+  }
+
+  function renderDashboard() {
+    const dateVal = document.getElementById("targetDate").value;
+    const slotVal = state.selectedSlot;
+    const dayLogs = state.logs.filter(l => l.date === dateVal);
+    const slotLogs = dayLogs.filter(l => l.slot === slotVal);
+
+    // 渲染冰箱卡片
+    const grid = document.getElementById("fridgeGrid");
+    grid.innerHTML = "";
+    state.fridges.forEach(f => {
+      const record = slotLogs.find(l => l.code === f.code);
+      const isDone = !!record;
+      const isAlert = record && record.isAlert === "超標";
+
+      let cardStyle = "bg-white border-slate-200 hover:border-blue-500";
+      let statusBadge = `<span class="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-500">待測溫</span>`;
+      if (isDone) {
+        cardStyle = isAlert ? "bg-red-50 border-red-400" : "bg-emerald-50 border-emerald-400";
+        statusBadge = isAlert
+          ? `<span class="text-xs px-2 py-0.5 rounded bg-red-600 text-white font-bold">${record.temp}°C (超標)</span>`
+          : `<span class="text-xs px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">${record.temp}°C</span>`;
+      }
+
+      const card = document.createElement("div");
+      card.className = `p-3.5 rounded-xl border-2 cursor-pointer transition shadow-sm ${cardStyle}`;
+      card.onclick = () => {
+        if (isDone && state.role !== "admin") {
+          alert(`此時段已由「${record.staff}」填寫完成（${record.temp}°C）。\n如需修改數值，請聯繫主管登入修正。`);
+          return;
+        }
+        openTempModal(f, record);
+      };
+      card.innerHTML = `
+        <div class="flex justify-between items-start">
+          <div>
+            <span class="text-xs font-extrabold text-blue-900 bg-blue-100 px-1.5 py-0.5 rounded">${f.code}</span>
+            <h3 class="font-bold text-slate-800 mt-1">${f.name}</h3>
+          </div>
+          ${statusBadge}
+        </div>
+        <div class="mt-2 flex justify-between items-center text-xs text-slate-500">
+          <span>${f.type} (≤ ${f.maxTemp}°C)</span>
+          <span>${isDone ? "填寫人：" + record.staff : "點擊輸入 →"}</span>
+        </div>
+      `;
+      grid.appendChild(card);
+    });
+
+    // 渲染當日明細表
+    const tbody = document.getElementById("logTableBody");
+    tbody.innerHTML = "";
+    dayLogs.forEach(l => {
+      const tr = document.createElement("tr");
+      tr.className = l.isAlert === "超標" ? "bg-red-50/60" : "";
+      tr.innerHTML = `
+        <td class="p-2.5 font-bold">${l.slot}</td>
+        <td class="p-2.5"><span class="font-bold">${l.code}</span> ${l.name}</td>
+        <td class="p-2.5 font-extrabold ${l.isAlert === '超標' ? 'text-red-600' : 'text-emerald-700'}">${l.temp}°C</td>
+        <td class="p-2.5">${l.reason ? `<span class="text-red-700 font-bold">${l.reason}</span>` : "-"} ${l.retestTemp ? `(複測:${l.retestTemp}°C)` : ""}</td>
+        <td class="p-2.5">${l.staff}</td>
+        <td class="p-2.5 admin-col ${state.role === 'admin' ? '' : 'hidden'} space-x-1">
+          <button onclick='editLog(${JSON.stringify(l)})' class="text-blue-700 underline font-bold">修改</button>
+          <button onclick="deleteLog('${l.id}')" class="text-red-600 underline font-bold">刪除</button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    const signedManager = dayLogs.find(l => l.manager)?.manager;
+    document.getElementById("signOffStatus").textContent = signedManager ? `主管已簽核：${signedManager}` : "主管尚未簽核";
+  }
+
+  function openTempModal(fridge, existingRecord = null) {
+    document.getElementById("editLogId").value = existingRecord ? existingRecord.id : "";
+    document.getElementById("modalFridgeCode").value = fridge.code;
+    document.getElementById("modalFridgeName").value = fridge.name;
+    document.getElementById("modalMaxTemp").value = fridge.maxTemp;
+
+    document.getElementById("modalTitle").textContent = existingRecord
+      ? `修正紀錄：${fridge.code} ${fridge.name}`
+      : `填寫溫度：${fridge.code} ${fridge.name}`;
+    document.getElementById("modalSlotInfo").textContent = `日期：${document.getElementById("targetDate").value} | 時段：${existingRecord ? existingRecord.slot : state.selectedSlot}`;
+    document.getElementById("modalLimitInfo").textContent = `標準上限：≤ ${fridge.maxTemp}°C`;
+
+    document.getElementById("inputTemp").value = existingRecord ? existingRecord.temp : "";
+    document.getElementById("inputReason").value = existingRecord ? existingRecord.reason : "";
+    document.getElementById("inputRetest").value = existingRecord ? existingRecord.retestTemp : "";
+    document.getElementById("inputNote").value = existingRecord ? existingRecord.note : "";
+
+    checkTempAlert();
+    document.getElementById("tempModal").classList.remove("hidden");
+  }
+
+  function editLog(record) {
+    const fridge = state.fridges.find(f => f.code === record.code) || { code: record.code, name: record.name, maxTemp: 6 };
+    openTempModal(fridge, record);
+  }
+
+  function closeTempModal() {
+    document.getElementById("tempModal").classList.add("hidden");
+  }
+
+  function checkTempAlert() {
+    const val = parseFloat(document.getElementById("inputTemp").value);
+    const max = parseFloat(document.getElementById("modalMaxTemp").value);
+    const isAlert = !isNaN(val) && val > max;
+    document.getElementById("alertBox").classList.toggle("hidden", !isAlert);
+  }
+
+  async function submitTemp() {
+    const tempVal = parseFloat(document.getElementById("inputTemp").value);
+    const maxVal = parseFloat(document.getElementById("modalMaxTemp").value);
+    if (isNaN(tempVal)) return alert("請輸入有效的溫度數值！");
+
+    const isAlert = tempVal > maxVal;
+    const reason = document.getElementById("inputReason").value;
+    if (isAlert && !reason) return alert("溫度超標，請務必選擇「異常代碼 (A/B/C)」！");
+
+    const editId = document.getElementById("editLogId").value;
+    const payload = {
+      action: editId ? "UPDATE_LOG" : "ADD_LOG",
+      id: editId,
+      pin: state.pin,
+      date: document.getElementById("targetDate").value,
+      slot: state.selectedSlot,
+      code: document.getElementById("modalFridgeCode").value,
+      name: document.getElementById("modalFridgeName").value,
+      temp: tempVal,
+      isAlert: isAlert,
+      reason: isAlert ? reason : "",
+      retestTemp: isAlert ? document.getElementById("inputRetest").value : "",
+      staff: state.userName,
+      note: document.getElementById("inputNote").value
+    };
+
+    closeTempModal();
+    await postData(payload);
+  }
+
+  async function deleteLog(id) {
+    if (!confirm("確定要刪除此筆測溫紀錄嗎？")) return;
+    await postData({ action: "DELETE_LOG", id, pin: state.pin });
+  }
+
+  async function signOffToday() {
+    const dateVal = document.getElementById("targetDate").value;
+    if (!confirm(`確認以主管「${state.userName}」身分簽核 ${dateVal} 的所有測溫紀錄？`)) return;
+    await postData({ action: "SIGN_OFF", date: dateVal, managerName: state.userName, pin: state.pin });
+  }
+
+  // 主管設備管理功能
+  function openFridgeModal() {
+    renderAdminFridgeList();
+    document.getElementById("fridgeModal").classList.remove("hidden");
+  }
+  function closeFridgeModal() {
+    document.getElementById("fridgeModal").classList.add("hidden");
+  }
+  function autoSetMaxTemp() {
+    const type = document.getElementById("newType").value;
+    document.getElementById("newMaxTemp").value = type === "冷凍" ? -18 : 6;
+  }
+  function renderAdminFridgeList() {
+    const list = document.getElementById("adminFridgeList");
+    list.innerHTML = "";
+    state.fridges.forEach(f => {
+      const row = document.createElement("div");
+      row.className = "py-2.5 flex justify-between items-center";
+      row.innerHTML = `
+        <div>
+          <span class="font-bold text-blue-900">${f.code}</span> ${f.name}
+          <span class="text-xs text-slate-500 ml-1">(${f.type} ≤ ${f.maxTemp}°C)</span>
+        </div>
+        <button onclick="deleteFridge('${f.code}')" class="text-xs text-red-600 font-bold hover:underline">停用移除</button>
+      `;
+      list.appendChild(row);
+    });
+  }
+  async function addFridge() {
+    const code = document.getElementById("newCode").value.trim();
+    const name = document.getElementById("newName").value.trim();
+    const type = document.getElementById("newType").value;
+    const maxTemp = parseFloat(document.getElementById("newMaxTemp").value);
+    if (!code || !name || isNaN(maxTemp)) return alert("請完整填寫冰箱代碼、名稱與上限溫度！");
+
+    await postData({ action: "ADD_FRIDGE", code, name, type, maxTemp, pin: state.pin });
+    document.getElementById("newCode").value = "";
+    document.getElementById("newName").value = "";
+    renderAdminFridgeList();
+  }
+  async function deleteFridge(code) {
+    if (!confirm(`確定要停用並移除冰箱「${code}」嗎？`)) return;
+    await postData({ action: "DELETE_FRIDGE", code, pin: state.pin });
+    renderAdminFridgeList();
+  }
+
+  async function postData(payload) {
+    showLoading(true);
+    try {
+      const res = await fetch(GAS_URL, {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      const result = await res.json();
+      if (result.status !== "ok") {
+        alert(result.message || "操作失敗");
+      } else {
+        await fetchData();
+      }
+    } catch (e) {
+      alert("連線發生錯誤，請稍後再試。");
+    }
+    showLoading(false);
+  }
+
+  function showLoading(show) {
+    document.getElementById("loadingOverlay").classList.toggle("hidden", !show);
+  }
+</script>
+</body>
+</html>
