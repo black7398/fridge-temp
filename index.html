@@ -20,7 +20,7 @@
     <div class="max-w-3xl mx-auto px-4 py-3 flex justify-between items-center">
       <div>
         <h1 class="text-lg font-bold tracking-wide">TAS 冰箱及產品測溫表</h1>
-        <p class="text-xs text-blue-200">QT-P-02-02 V1.1 | 冷藏 ≤6°C / 冷凍 ≤-18°C</p>
+        <p class="text-xs text-blue-200">QT-P-02-02 V1.1 | 冷藏 0~6°C / 冷凍 ≤-18°C</p>
       </div>
       <div id="userBadge" class="hidden flex items-center gap-2">
         <span id="roleTag" class="text-xs px-2 py-1 rounded font-semibold bg-amber-400 text-slate-900"></span>
@@ -138,6 +138,8 @@
       <input type="hidden" id="modalFridgeArea" />
       <input type="hidden" id="modalFridgeCode" />
       <input type="hidden" id="modalFridgeName" />
+      <input type="hidden" id="modalFridgeType" />
+      <input type="hidden" id="modalMinTemp" />
       <input type="hidden" id="modalMaxTemp" />
 
       <div class="text-xs bg-slate-100 p-2.5 rounded-lg text-slate-600 space-y-1">
@@ -160,7 +162,7 @@
       </div>
 
       <div id="alertBox" class="hidden bg-red-50 border border-red-300 rounded-lg p-3 space-y-3">
-        <p class="text-xs font-bold text-red-700">⚠️ 冰箱溫度或品溫超過標準值！請依食安規範填寫異常代碼：</p>
+        <p class="text-xs font-bold text-red-700">⚠️ 冰箱溫度或品溫超出標準範圍！請依食安規範填寫異常代碼：</p>
         <div>
           <label class="block text-xs font-bold text-red-800 mb-1">異常代碼 *</label>
           <select id="inputReason" class="w-full px-2.5 py-2 text-sm border border-red-300 rounded bg-white">
@@ -217,11 +219,15 @@
             <select id="newFridgeArea" class="col-span-2 px-2.5 py-1.5 text-sm border rounded bg-white font-semibold"></select>
             <input id="newCode" type="text" placeholder="代碼 (例: 5-19)" class="px-2.5 py-1.5 text-sm border rounded" />
             <input id="newName" type="text" placeholder="名稱 (例: 臥櫃冷凍)" class="px-2.5 py-1.5 text-sm border rounded" />
-            <select id="newType" onchange="autoSetMaxTemp()" class="px-2.5 py-1.5 text-sm border rounded bg-white">
+            <select id="newType" onchange="autoSetTempRange()" class="px-2.5 py-1.5 text-sm border rounded bg-white">
               <option value="冷凍">冷凍 (≤ -18°C)</option>
-              <option value="冷藏">冷藏 (≤ 6°C)</option>
+              <option value="冷藏">冷藏 (0 ~ 6°C)</option>
             </select>
-            <input id="newMaxTemp" type="number" step="0.1" value="-18" placeholder="上限溫度" class="px-2.5 py-1.5 text-sm border rounded" />
+            <div id="newRangeHint" class="px-2.5 py-1.5 text-xs font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded flex items-center">
+              標準：≤ -18°C
+            </div>
+            <input id="newMinTemp" type="number" step="0.1" placeholder="下限 (冷藏0)" class="hidden" />
+            <input id="newMaxTemp" type="number" step="0.1" value="-18" placeholder="上限溫度" class="hidden" />
           </div>
           <button onclick="addFridge()" class="w-full bg-blue-900 hover:bg-blue-800 text-white text-sm font-bold py-2 rounded">新增至設備清單</button>
         </div>
@@ -257,6 +263,27 @@
   }
 
   document.getElementById("targetDate").value = getTodayLocalStr();
+
+  function formatFridgeStandard(fridge) {
+    if (fridge.type === "冷藏") {
+      const min = (fridge.minTemp === null || fridge.minTemp === undefined || isNaN(fridge.minTemp)) ? 0 : fridge.minTemp;
+      const max = (fridge.maxTemp === null || fridge.maxTemp === undefined || isNaN(fridge.maxTemp)) ? 6 : fridge.maxTemp;
+      return `冷藏 ${min}~${max}°C`;
+    }
+    const max = (fridge.maxTemp === null || fridge.maxTemp === undefined || isNaN(fridge.maxTemp)) ? -18 : fridge.maxTemp;
+    return `冷凍 ≤ ${max}°C`;
+  }
+
+  function isTempOutOfRange(val, fridge) {
+    if (isNaN(val)) return false;
+    if (fridge.type === "冷藏") {
+      const min = (fridge.minTemp === null || fridge.minTemp === undefined || isNaN(fridge.minTemp)) ? 0 : fridge.minTemp;
+      const max = (fridge.maxTemp === null || fridge.maxTemp === undefined || isNaN(fridge.maxTemp)) ? 6 : fridge.maxTemp;
+      return val < min || val > max;
+    }
+    const max = (fridge.maxTemp === null || fridge.maxTemp === undefined || isNaN(fridge.maxTemp)) ? -18 : fridge.maxTemp;
+    return val > max;
+  }
 
   function switchLoginRole(role) {
     state.role = role;
@@ -427,7 +454,7 @@
           ${statusBadge}
         </div>
         <div class="mt-2 flex justify-between items-center text-xs text-slate-500">
-          <span>${f.type} (≤ ${f.maxTemp}°C)</span>
+          <span>${formatFridgeStandard(f)}</span>
           <span>${isDone ? "填寫人：" + record.staff : "點擊輸入 →"}</span>
         </div>
       `;
@@ -465,17 +492,23 @@
   }
 
   function openTempModal(fridge, existingRecord = null) {
+    const defRange = fridge.type === "冷藏" ? { minTemp: 0, maxTemp: 6 } : { minTemp: null, maxTemp: -18 };
+    const minVal = (fridge.minTemp === null || fridge.minTemp === undefined || isNaN(fridge.minTemp)) ? defRange.minTemp : fridge.minTemp;
+    const maxVal = (fridge.maxTemp === null || fridge.maxTemp === undefined || isNaN(fridge.maxTemp)) ? defRange.maxTemp : fridge.maxTemp;
+
     document.getElementById("editLogId").value = existingRecord ? existingRecord.id : "";
     document.getElementById("modalFridgeArea").value = existingRecord ? (existingRecord.area || fridge.area || "") : (fridge.area || "");
     document.getElementById("modalFridgeCode").value = fridge.code;
     document.getElementById("modalFridgeName").value = fridge.name;
-    document.getElementById("modalMaxTemp").value = fridge.maxTemp;
+    document.getElementById("modalFridgeType").value = fridge.type || "冷藏";
+    document.getElementById("modalMinTemp").value = minVal === null ? "" : minVal;
+    document.getElementById("modalMaxTemp").value = maxVal;
 
     document.getElementById("modalTitle").textContent = existingRecord
       ? `修正紀錄：${fridge.code} ${fridge.name}`
       : `填寫溫度：${fridge.code} ${fridge.name}`;
     document.getElementById("modalSlotInfo").textContent = `日期：${document.getElementById("targetDate").value} | 時段：${existingRecord ? existingRecord.slot : state.selectedSlot}`;
-    document.getElementById("modalLimitInfo").textContent = `標準上限：≤ ${fridge.maxTemp}°C`;
+    document.getElementById("modalLimitInfo").textContent = `標準：${formatFridgeStandard({ type: fridge.type || "冷藏", minTemp: minVal, maxTemp: maxVal })}`;
     document.getElementById("modalAreaInfo").textContent = `區域：${document.getElementById("modalFridgeArea").value || "未分類"}`;
 
     document.getElementById("inputTemp").value = existingRecord ? existingRecord.temp : "";
@@ -491,7 +524,7 @@
   }
 
   function editLog(record) {
-    const fridge = state.fridges.find(f => f.code === record.code) || { area: record.area, code: record.code, name: record.name, maxTemp: 6 };
+    const fridge = state.fridges.find(f => f.code === record.code) || { area: record.area, code: record.code, name: record.name, type: "冷藏", minTemp: 0, maxTemp: 6 };
     openTempModal(fridge, record);
   }
 
@@ -502,9 +535,14 @@
   function checkTempAlert() {
     const fridgeVal = parseFloat(document.getElementById("inputTemp").value);
     const prodVal = parseFloat(document.getElementById("inputProductTemp").value);
-    const max = parseFloat(document.getElementById("modalMaxTemp").value);
-    const fridgeAlert = !isNaN(fridgeVal) && fridgeVal > max;
-    const prodAlert = !isNaN(prodVal) && prodVal > max;
+    const type = document.getElementById("modalFridgeType").value || "冷藏";
+    const rawMin = document.getElementById("modalMinTemp").value;
+    const minVal = rawMin === "" ? null : parseFloat(rawMin);
+    const maxVal = parseFloat(document.getElementById("modalMaxTemp").value);
+
+    const fridgeConfig = { type, minTemp: minVal, maxTemp: maxVal };
+    const fridgeAlert = !isNaN(fridgeVal) && isTempOutOfRange(fridgeVal, fridgeConfig);
+    const prodAlert = !isNaN(prodVal) && isTempOutOfRange(prodVal, fridgeConfig);
     document.getElementById("alertBox").classList.toggle("hidden", !(fridgeAlert || prodAlert));
   }
 
@@ -512,14 +550,18 @@
     const tempVal = parseFloat(document.getElementById("inputTemp").value);
     const rawProd = document.getElementById("inputProductTemp").value.trim();
     const prodVal = rawProd === "" ? null : parseFloat(rawProd);
+    const type = document.getElementById("modalFridgeType").value || "冷藏";
+    const rawMin = document.getElementById("modalMinTemp").value;
+    const minVal = rawMin === "" ? null : parseFloat(rawMin);
     const maxVal = parseFloat(document.getElementById("modalMaxTemp").value);
 
     if (isNaN(tempVal)) return alert("請輸入有效的冰箱溫度數值！");
     if (rawProd !== "" && isNaN(prodVal)) return alert("品溫溫度格式不正確，請輸入數字或留空！");
 
-    const isAlert = tempVal > maxVal || (prodVal !== null && prodVal > maxVal);
+    const fridgeConfig = { type, minTemp: minVal, maxTemp: maxVal };
+    const isAlert = isTempOutOfRange(tempVal, fridgeConfig) || (prodVal !== null && isTempOutOfRange(prodVal, fridgeConfig));
     const reason = document.getElementById("inputReason").value;
-    if (isAlert && !reason) return alert("溫度超標，請務必選擇「異常代碼 (A/B/C)」！");
+    if (isAlert && !reason) return alert("溫度超出標準範圍，請務必選擇「異常代碼 (A/B/C)」！");
 
     const editId = document.getElementById("editLogId").value;
     const payload = {
@@ -557,6 +599,7 @@
 
   function openManageModal(tab = "area") {
     renderAreaDropdowns();
+    autoSetTempRange();
     switchManageTab(tab);
     document.getElementById("manageModal").classList.remove("hidden");
   }
@@ -632,9 +675,17 @@
     }
   }
 
-  function autoSetMaxTemp() {
+  function autoSetTempRange() {
     const type = document.getElementById("newType").value;
-    document.getElementById("newMaxTemp").value = type === "冷凍" ? -18 : 6;
+    if (type === "冷藏") {
+      document.getElementById("newMinTemp").value = 0;
+      document.getElementById("newMaxTemp").value = 6;
+      document.getElementById("newRangeHint").textContent = "標準：0 ~ 6°C";
+    } else {
+      document.getElementById("newMinTemp").value = "";
+      document.getElementById("newMaxTemp").value = -18;
+      document.getElementById("newRangeHint").textContent = "標準：≤ -18°C";
+    }
   }
 
   function renderAdminFridgeList() {
@@ -647,7 +698,7 @@
         <div>
           <span class="text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mr-1">${f.area || "未分類"}</span>
           <span class="font-bold text-blue-900">${f.code}</span> ${f.name}
-          <span class="text-xs text-slate-500 ml-1">(${f.type} ≤ ${f.maxTemp}°C)</span>
+          <span class="text-xs text-slate-500 ml-1">(${formatFridgeStandard(f)})</span>
         </div>
         <div class="flex gap-2">
           <button onclick='editFridgeArea(${JSON.stringify(f)})' class="text-xs text-blue-700 font-bold hover:underline">改區域/名稱</button>
@@ -673,6 +724,7 @@
       code: f.code,
       name: targetName.trim(),
       type: f.type,
+      minTemp: f.minTemp,
       maxTemp: f.maxTemp,
       pin: state.pin
     });
@@ -684,10 +736,12 @@
     const code = document.getElementById("newCode").value.trim();
     const name = document.getElementById("newName").value.trim();
     const type = document.getElementById("newType").value;
+    const rawMin = document.getElementById("newMinTemp").value.trim();
+    const minTemp = rawMin === "" ? null : parseFloat(rawMin);
     const maxTemp = parseFloat(document.getElementById("newMaxTemp").value);
-    if (!code || !name || isNaN(maxTemp)) return alert("請完整填寫冰箱代碼、名稱與上限溫度！");
+    if (!code || !name || isNaN(maxTemp)) return alert("請完整填寫冰箱代碼與名稱！");
 
-    const ok = await postData({ action: "ADD_FRIDGE", area, code, name, type, maxTemp, pin: state.pin });
+    const ok = await postData({ action: "ADD_FRIDGE", area, code, name, type, minTemp, maxTemp, pin: state.pin });
     if (ok) {
       document.getElementById("newCode").value = "";
       document.getElementById("newName").value = "";
