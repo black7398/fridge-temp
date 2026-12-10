@@ -17,14 +17,15 @@
 </script>
 
   <header class="bg-blue-900 text-white shadow-md sticky top-0 z-30">
-    <div class="max-w-3xl mx-auto px-4 py-3 flex justify-between items-center">
-      <div>
-        <h1 class="text-lg font-bold tracking-wide">TAS 冰箱及產品測溫表</h1>
-        <p class="text-xs text-blue-200">QT-P-02-02 V1.1 | 冷藏 0~6°C / 冷凍 ≤-18°C</p>
+    <div class="max-w-3xl mx-auto px-4 py-3 flex justify-between items-center gap-2">
+      <div class="min-w-0">
+        <h1 class="text-base sm:text-lg font-bold tracking-wide truncate">TAS 冰箱及產品測溫表</h1>
+        <p class="text-[11px] sm:text-xs text-blue-200 truncate">QT-P-02-02 V1.1 | 冷藏 0~6°C / 冷凍 ≤-18°C | 即時填寫不卡頓</p>
       </div>
-      <div id="userBadge" class="hidden flex items-center gap-2">
-        <span id="roleTag" class="text-xs px-2 py-1 rounded font-semibold bg-amber-400 text-slate-900"></span>
-        <button type="button" id="resignBtn" onclick="openSignatureModal(true)" class="hidden text-xs bg-blue-700 hover:bg-blue-600 px-2.5 py-1.5 rounded border border-blue-500">重簽簽名</button>
+      <div id="userBadge" class="hidden flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <span id="syncPill" class="text-[11px] px-2 py-1 rounded font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/40">已同步</span>
+        <span id="roleTag" class="text-xs px-2 py-1 rounded font-semibold bg-amber-400 text-slate-900 max-w-[120px] truncate"></span>
+        <button type="button" id="resignBtn" onclick="openSignatureModal(true)" class="hidden text-xs bg-blue-700 hover:bg-blue-600 px-2 py-1.5 rounded border border-blue-500">重簽</button>
         <button type="button" onclick="logout()" class="text-xs bg-blue-800 hover:bg-blue-700 px-2.5 py-1.5 rounded border border-blue-600">登出</button>
       </div>
     </div>
@@ -149,7 +150,7 @@
       </div>
 
       <p class="text-xs text-slate-600 bg-blue-50 border border-blue-200 rounded-lg p-2.5">
-        請在下方簽名框內以手指或滑鼠親筆簽名。儲存後系統會自動記錄，之後登入與填寫測溫時將自動帶入此簽名。
+        請在下方簽名框內以手指或滑鼠親筆簽名。儲存後畫面會立刻更新，並在背景自動同步至雲端。
       </p>
 
       <div class="border-2 border-dashed border-slate-400 rounded-xl bg-white overflow-hidden">
@@ -331,6 +332,7 @@
     </div>
   </div>
 
+  <!-- 僅於初始登入或手動按「↻ 重新整理資料」時顯示 -->
   <div id="loadingOverlay" class="hidden fixed inset-0 bg-white/70 z-50 flex items-center justify-center">
     <div class="bg-slate-900 text-white px-5 py-3 rounded-full text-sm font-bold shadow-lg">資料同步中...</div>
   </div>
@@ -355,7 +357,9 @@
     staffList: [],
     areas: [],
     fridges: [],
-    logs: []
+    logs: [],
+    syncQueue: [],
+    isSyncing: false
   };
 
   function getTodayLocalStr() {
@@ -366,8 +370,69 @@
     return `${y}-${m}-${d}`;
   }
 
+  function getWeekdayLabel(dateStr) {
+    const days = ["SUN(日)", "MON(一)", "TUE(二)", "WED(三)", "THU(四)", "FRI(五)", "SAT(六)"];
+    const parts = String(dateStr || "").split("-");
+    const d = parts.length === 3
+      ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+      : new Date();
+    return days[d.getDay()];
+  }
+
   document.getElementById("targetDate").value = getTodayLocalStr();
   document.getElementById("exportMonth").value = getTodayLocalStr().slice(0, 7);
+
+  function updateSyncPill() {
+    const pill = document.getElementById("syncPill");
+    if (!pill) return;
+    const pending = state.syncQueue.length;
+    if (pending > 0 || state.isSyncing) {
+      pill.textContent = pending > 0 ? `背景寫入中（${pending}）` : "背景寫入中...";
+      pill.className = "text-[11px] px-2 py-1 rounded font-bold bg-amber-400 text-slate-950";
+    } else {
+      pill.textContent = "已同步";
+      pill.className = "text-[11px] px-2 py-1 rounded font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/40";
+    }
+  }
+
+  function enqueueBackgroundPost(payload, onServerError, onServerSuccess) {
+    state.syncQueue.push({ payload, onServerError, onServerSuccess });
+    updateSyncPill();
+    drainSyncQueue();
+  }
+
+  async function drainSyncQueue() {
+    if (state.isSyncing || state.syncQueue.length === 0) {
+      updateSyncPill();
+      return;
+    }
+    state.isSyncing = true;
+    updateSyncPill();
+
+    while (state.syncQueue.length > 0) {
+      const job = state.syncQueue.shift();
+      updateSyncPill();
+      try {
+        const res = await fetch(GAS_URL, {
+          method: "POST",
+          body: JSON.stringify(job.payload)
+        });
+        const data = await res.json();
+        if (data.status !== "ok") {
+          console.error("背景同步失敗：", data.message);
+          if (typeof job.onServerError === "function") job.onServerError(data.message);
+        } else {
+          if (typeof job.onServerSuccess === "function") job.onServerSuccess(data);
+        }
+      } catch (err) {
+        console.error("背景同步網路異常：", err);
+        if (typeof job.onServerError === "function") job.onServerError("背景同步網路異常");
+      }
+    }
+
+    state.isSyncing = false;
+    updateSyncPill();
+  }
 
   let sigDrawing = false;
   let sigHasStroke = false;
@@ -462,21 +527,34 @@
     }
   }
 
-  async function saveSignatureToServer() {
+  function saveSignatureToServer() {
     if (!sigHasStroke) {
       return alert("請先在簽名框內手寫簽名！");
     }
     const dataUrl = exportCompressedSignatureDataUrl();
-    const ok = await postData({
-      action: "SAVE_STAFF_SIGNATURE",
-      empId: state.empId,
-      signature: dataUrl
-    });
-    if (ok) {
-      state.userSignature = dataUrl;
-      syncStaffSignatureUI();
-      closeSignatureModal();
-    }
+    const prevSig = state.userSignature;
+    state.userSignature = dataUrl;
+    const me = state.staffList.find(s => String(s.empId).trim() === String(state.empId).trim());
+    if (me) me.signature = dataUrl;
+    syncStaffSignatureUI();
+    closeSignatureModal();
+
+    postData(
+      {
+        action: "SAVE_STAFF_SIGNATURE",
+        empId: state.empId,
+        signature: dataUrl
+      },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.userSignature = prevSig;
+          if (me) me.signature = prevSig;
+          syncStaffSignatureUI();
+          alert(msg || "簽名檔同步失敗，已還原");
+        }
+      }
+    );
   }
 
   function getSignatureByStaffLabel(staffStr) {
@@ -599,6 +677,7 @@
     renderAreaDropdowns();
     renderDashboard();
     syncStaffSignatureUI();
+    updateSyncPill();
 
     if (state.role === "staff" && !state.userSignature) {
       openSignatureModal(false);
@@ -674,6 +753,9 @@
 
   async function fetchData() {
     showLoading(true);
+    while (state.syncQueue.length > 0 || state.isSyncing) {
+      await new Promise(r => setTimeout(r, 150));
+    }
     try {
       await fetchAllData();
       if (state.role === "staff" && state.empId) {
@@ -685,6 +767,7 @@
       }
       renderAreaDropdowns();
       renderDashboard();
+      updateSyncPill();
     } catch (err) {
       alert("讀取資料失敗，請確認 GAS 部署權限是否設為「所有人」且已更新版本。");
     }
@@ -992,6 +1075,12 @@
 
     checkTempAlert();
     document.getElementById("tempModal").classList.remove("hidden");
+    setTimeout(() => {
+      const targetInput = lockInitialFields
+        ? document.getElementById("inputRetest")
+        : document.getElementById("inputTemp");
+      if (targetInput) targetInput.focus();
+    }, 30);
   }
 
   function editLog(record) {
@@ -1045,7 +1134,8 @@
     }
   }
 
-  async function submitTemp() {
+  // 即時送出：先更新本機畫面，不等待 GAS 回傳；後端在背景排隊寫入
+  function submitTemp() {
     const tempVal = parseFloat(document.getElementById("inputTemp").value);
     const rawProd = document.getElementById("inputProductTemp").value.trim();
     const prodVal = rawProd === "" ? null : parseFloat(rawProd);
@@ -1087,36 +1177,118 @@
     }
 
     const editId = document.getElementById("editLogId").value;
+    const dateVal = document.getElementById("targetDate").value;
+    const slotVal = state.selectedSlot;
+    const areaVal = document.getElementById("modalFridgeArea").value;
+    const codeVal = document.getElementById("modalFridgeCode").value;
+    const nameVal = document.getElementById("modalFridgeName").value;
+    const noteVal = document.getElementById("inputNote").value;
+    const safeProd = prodVal === null ? "" : prodVal;
+    const safeRetest = retestVal === null ? "" : retestVal;
+    const safeRetestProd = retestProdVal === null ? "" : retestProdVal;
+
+    const prevLogsSnapshot = state.logs.map(x => ({ ...x }));
+    const recordId = editId || ("REC-" + Date.now() + "-" + Math.floor(Math.random() * 1000));
+
+    if (editId) {
+      const idx = state.logs.findIndex(x => String(x.id) === String(editId));
+      const existing = idx > -1 ? state.logs[idx] : null;
+      const updatedRecord = {
+        id: editId,
+        date: existing ? existing.date : dateVal,
+        day: existing ? existing.day : getWeekdayLabel(dateVal),
+        slot: existing ? existing.slot : slotVal,
+        area: existing ? existing.area : areaVal,
+        code: existing ? existing.code : codeVal,
+        name: existing ? existing.name : nameVal,
+        temp: tempVal,
+        productTemp: safeProd,
+        isAlert: statusText,
+        reason: reason,
+        retestTemp: safeRetest,
+        retestProductTemp: safeRetestProd,
+        staff: state.staffDisplayName || existing?.staff || "",
+        note: noteVal,
+        manager: existing ? existing.manager : "",
+        updatedAt: `${getTodayLocalStr()} (背景同步中)`
+      };
+      if (idx > -1) state.logs[idx] = updatedRecord;
+    } else {
+      const signedManager = state.logs.find(l => l.date === dateVal && String(l.manager || "").trim() !== "")?.manager || "";
+      state.logs.push({
+        id: recordId,
+        date: dateVal,
+        day: getWeekdayLabel(dateVal),
+        slot: slotVal,
+        area: areaVal,
+        code: codeVal,
+        name: nameVal,
+        temp: tempVal,
+        productTemp: safeProd,
+        isAlert: statusText,
+        reason: reason,
+        retestTemp: safeRetest,
+        retestProductTemp: safeRetestProd,
+        staff: state.staffDisplayName,
+        note: noteVal,
+        manager: signedManager,
+        updatedAt: `${getTodayLocalStr()} (背景同步中)`
+      });
+    }
+
+    closeTempModal();
+    renderDashboard();
+
     const payload = {
       action: editId ? "UPDATE_LOG" : "ADD_LOG",
-      id: editId,
+      id: recordId,
       pin: state.pin,
-      date: document.getElementById("targetDate").value,
-      slot: state.selectedSlot,
-      area: document.getElementById("modalFridgeArea").value,
-      code: document.getElementById("modalFridgeCode").value,
-      name: document.getElementById("modalFridgeName").value,
+      date: dateVal,
+      slot: slotVal,
+      area: areaVal,
+      code: codeVal,
+      name: nameVal,
       temp: tempVal,
-      productTemp: prodVal === null ? "" : prodVal,
+      productTemp: safeProd,
       isAlert: isAlert,
       statusText: statusText,
       reason: reason,
-      retestTemp: retestVal === null ? "" : retestVal,
-      retestProductTemp: retestProdVal === null ? "" : retestProdVal,
+      retestTemp: safeRetest,
+      retestProductTemp: safeRetestProd,
       staff: state.staffDisplayName,
-      note: document.getElementById("inputNote").value
+      note: noteVal
     };
 
-    closeTempModal();
-    await postData(payload);
+    postData(payload, {
+      optimistic: true,
+      onError: (msg) => {
+        state.logs = prevLogsSnapshot;
+        renderDashboard();
+        alert(msg || "背景寫入失敗，已還原本機畫面");
+      }
+    });
   }
 
-  async function deleteLog(id) {
+  function deleteLog(id) {
     if (!confirm("確定要刪除此筆測溫紀錄嗎？")) return;
-    await postData({ action: "DELETE_LOG", id, pin: state.pin });
+    const prevLogsSnapshot = state.logs.map(x => ({ ...x }));
+    state.logs = state.logs.filter(l => String(l.id) !== String(id));
+    renderDashboard();
+
+    postData(
+      { action: "DELETE_LOG", id, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.logs = prevLogsSnapshot;
+          renderDashboard();
+          alert(msg || "刪除失敗，已還原紀錄");
+        }
+      }
+    );
   }
 
-  async function signOffToday() {
+  function signOffToday() {
     const dateVal = document.getElementById("targetDate").value;
     const areaVal = state.selectedArea;
     if (!dateVal) return alert("請先選擇要簽核的日期！");
@@ -1127,13 +1299,32 @@
     }
 
     if (!confirm(`確認以主管「${state.staffDisplayName}」身分簽核 ${dateVal} 的測溫紀錄（10:00、15:00、18:00 三時段皆已完成）？`)) return;
-    await postData({
-      action: "SIGN_OFF",
-      date: dateVal,
-      areaFilter: areaVal,
-      managerName: state.staffDisplayName,
-      pin: state.pin
+
+    const prevLogsSnapshot = state.logs.map(x => ({ ...x }));
+    state.logs.forEach(l => {
+      if (l.date === dateVal) {
+        l.manager = state.staffDisplayName;
+      }
     });
+    renderDashboard();
+
+    postData(
+      {
+        action: "SIGN_OFF",
+        date: dateVal,
+        areaFilter: areaVal,
+        managerName: state.staffDisplayName,
+        pin: state.pin
+      },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.logs = prevLogsSnapshot;
+          renderDashboard();
+          alert(msg || "簽核失敗，已還原簽核狀態");
+        }
+      }
+    );
   }
 
   function openManageModal(tab = "staff") {
@@ -1199,29 +1390,73 @@
     });
   }
 
-  async function addStaff() {
+  function addStaff() {
     const idInput = document.getElementById("newStaffId");
     const nameInput = document.getElementById("newStaffName");
     const empId = idInput.value.trim();
     const name = nameInput.value.trim();
     if (!empId || !name) return alert("請完整輸入員工編號與員工姓名！");
-    const ok = await postData({ action: "ADD_STAFF", empId, name, pin: state.pin });
-    if (ok) {
-      idInput.value = "";
-      nameInput.value = "";
-      renderAdminStaffList();
+
+    const prevSnapshot = state.staffList.map(x => ({ ...x }));
+    const idx = state.staffList.findIndex(s => String(s.empId).trim() === empId);
+    if (idx > -1) {
+      state.staffList[idx] = { ...state.staffList[idx], empId, name, status: "啟用" };
+    } else {
+      state.staffList.push({ empId, name, status: "啟用", signature: "" });
     }
+    idInput.value = "";
+    nameInput.value = "";
+    renderAdminStaffList();
+
+    postData(
+      { action: "ADD_STAFF", empId, name, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.staffList = prevSnapshot;
+          renderAdminStaffList();
+          alert(msg || "新增員工失敗");
+        }
+      }
+    );
   }
 
-  async function toggleStaffStatus(empId, nextStatus) {
-    const ok = await postData({ action: "TOGGLE_STAFF", empId, status: nextStatus, pin: state.pin });
-    if (ok) renderAdminStaffList();
+  function toggleStaffStatus(empId, nextStatus) {
+    const prevSnapshot = state.staffList.map(x => ({ ...x }));
+    const idx = state.staffList.findIndex(s => String(s.empId).trim() === String(empId).trim());
+    if (idx > -1) state.staffList[idx].status = nextStatus;
+    renderAdminStaffList();
+
+    postData(
+      { action: "TOGGLE_STAFF", empId, status: nextStatus, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.staffList = prevSnapshot;
+          renderAdminStaffList();
+          alert(msg || "更新狀態失敗");
+        }
+      }
+    );
   }
 
-  async function deleteStaff(empId) {
+  function deleteStaff(empId) {
     if (!confirm(`確定要刪除員工編號「${empId}」嗎？`)) return;
-    const ok = await postData({ action: "DELETE_STAFF", empId, pin: state.pin });
-    if (ok) renderAdminStaffList();
+    const prevSnapshot = state.staffList.map(x => ({ ...x }));
+    state.staffList = state.staffList.filter(s => String(s.empId).trim() !== String(empId).trim());
+    renderAdminStaffList();
+
+    postData(
+      { action: "DELETE_STAFF", empId, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.staffList = prevSnapshot;
+          renderAdminStaffList();
+          alert(msg || "刪除員工失敗");
+        }
+      }
+    );
   }
 
   function renderAdminAreaList() {
@@ -1245,35 +1480,85 @@
     });
   }
 
-  async function addArea() {
+  function addArea() {
     const input = document.getElementById("newAreaName");
     const name = input.value.trim();
     if (!name) return alert("請輸入新區域名稱！");
-    const ok = await postData({ action: "ADD_AREA", name, pin: state.pin });
-    if (ok) {
-      input.value = "";
-      renderAreaDropdowns();
-      renderAdminAreaList();
-    }
+
+    const prevAreas = [...state.areas];
+    if (!state.areas.includes(name)) state.areas.push(name);
+    input.value = "";
+    renderAreaDropdowns();
+    renderAdminAreaList();
+
+    postData(
+      { action: "ADD_AREA", name, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.areas = prevAreas;
+          renderAreaDropdowns();
+          renderAdminAreaList();
+          alert(msg || "新增區域失敗");
+        }
+      }
+    );
   }
 
-  async function renameArea(oldName) {
+  function renameArea(oldName) {
     const newName = prompt(`請輸入「${oldName}」的新區域名稱：`, oldName);
     if (!newName || newName.trim() === "" || newName.trim() === oldName) return;
-    const ok = await postData({ action: "UPDATE_AREA", oldName, newName: newName.trim(), pin: state.pin });
-    if (ok) {
-      renderAreaDropdowns();
-      renderAdminAreaList();
-    }
+    const trimmed = newName.trim();
+
+    const prevAreas = [...state.areas];
+    const prevFridges = state.fridges.map(f => ({ ...f }));
+    const prevSelectedArea = state.selectedArea;
+
+    state.areas = state.areas.map(a => (a === oldName ? trimmed : a));
+    state.fridges.forEach(f => {
+      if (f.area === oldName) f.area = trimmed;
+    });
+    if (state.selectedArea === oldName) state.selectedArea = trimmed;
+    renderAreaDropdowns();
+    renderAdminAreaList();
+    renderDashboard();
+
+    postData(
+      { action: "UPDATE_AREA", oldName, newName: trimmed, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.areas = prevAreas;
+          state.fridges = prevFridges;
+          state.selectedArea = prevSelectedArea;
+          renderAreaDropdowns();
+          renderAdminAreaList();
+          renderDashboard();
+          alert(msg || "修改區域名稱失敗");
+        }
+      }
+    );
   }
 
-  async function deleteArea(name) {
+  function deleteArea(name) {
     if (!confirm(`確定要刪除區域「${name}」嗎？`)) return;
-    const ok = await postData({ action: "DELETE_AREA", name, pin: state.pin });
-    if (ok) {
-      renderAreaDropdowns();
-      renderAdminAreaList();
-    }
+    const prevAreas = [...state.areas];
+    state.areas = state.areas.filter(a => a !== name);
+    renderAreaDropdowns();
+    renderAdminAreaList();
+
+    postData(
+      { action: "DELETE_AREA", name, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.areas = prevAreas;
+          renderAreaDropdowns();
+          renderAdminAreaList();
+          alert(msg || "刪除區域失敗");
+        }
+      }
+    );
   }
 
   function autoSetTempRange() {
@@ -1313,7 +1598,7 @@
     document.getElementById("editFridgeOldCode").value = "";
   }
 
-  async function saveEditFridge() {
+  function saveEditFridge() {
     const oldCode = document.getElementById("editFridgeOldCode").value;
     const area = document.getElementById("editFridgeArea").value;
     const code = document.getElementById("editFridgeCode").value.trim();
@@ -1323,21 +1608,37 @@
 
     if (!code || !name) return alert("請完整填寫冰箱代碼與名稱！");
 
-    const ok = await postData({
-      action: "UPDATE_FRIDGE",
-      oldCode,
-      area,
-      code,
-      name,
-      type,
-      minTemp: range.minTemp,
-      maxTemp: range.maxTemp,
-      pin: state.pin
-    });
-    if (ok) {
-      cancelEditFridge();
-      renderAdminFridgeList();
+    const prevFridges = state.fridges.map(f => ({ ...f }));
+    const idx = state.fridges.findIndex(f => f.code === oldCode);
+    if (idx > -1) {
+      state.fridges[idx] = { area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp };
     }
+    cancelEditFridge();
+    renderAdminFridgeList();
+    renderDashboard();
+
+    postData(
+      {
+        action: "UPDATE_FRIDGE",
+        oldCode,
+        area,
+        code,
+        name,
+        type,
+        minTemp: range.minTemp,
+        maxTemp: range.maxTemp,
+        pin: state.pin
+      },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.fridges = prevFridges;
+          renderAdminFridgeList();
+          renderDashboard();
+          alert(msg || "修改設備失敗");
+        }
+      }
+    );
   }
 
   function renderAdminFridgeList() {
@@ -1361,7 +1662,7 @@
     });
   }
 
-  async function addFridge() {
+  function addFridge() {
     const area = document.getElementById("newFridgeArea").value;
     const code = document.getElementById("newCode").value.trim();
     const name = document.getElementById("newName").value.trim();
@@ -1369,52 +1670,81 @@
     const range = getRangeByType(type);
     if (!code || !name) return alert("請完整填寫冰箱代碼與名稱！");
 
-    const ok = await postData({
-      action: "ADD_FRIDGE",
-      area,
-      code,
-      name,
-      type,
-      minTemp: range.minTemp,
-      maxTemp: range.maxTemp,
-      pin: state.pin
-    });
-    if (ok) {
-      document.getElementById("newCode").value = "";
-      document.getElementById("newName").value = "";
-      renderAdminFridgeList();
-    }
-  }
+    const prevFridges = state.fridges.map(f => ({ ...f }));
+    state.fridges.push({ area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp });
+    document.getElementById("newCode").value = "";
+    document.getElementById("newName").value = "";
+    renderAdminFridgeList();
+    renderDashboard();
 
-  async function deleteFridge(code) {
-    if (!confirm(`確定要停用並移除冰箱「${code}」嗎？`)) return;
-    const ok = await postData({ action: "DELETE_FRIDGE", code, pin: state.pin });
-    if (ok) renderAdminFridgeList();
-  }
-
-  async function postData(payload) {
-    showLoading(true);
-    try {
-      const res = await fetch(GAS_URL, {
-        method: "POST",
-        body: JSON.stringify(payload)
-      });
-      const result = await res.json();
-      if (result.status !== "ok") {
-        alert(result.message || "操作失敗");
-        showLoading(false);
-        return false;
+    postData(
+      {
+        action: "ADD_FRIDGE",
+        area,
+        code,
+        name,
+        type,
+        minTemp: range.minTemp,
+        maxTemp: range.maxTemp,
+        pin: state.pin
+      },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.fridges = prevFridges;
+          renderAdminFridgeList();
+          renderDashboard();
+          alert(msg || "新增冰箱失敗");
+        }
       }
-      await fetchAllData();
-      renderAreaDropdowns();
-      renderDashboard();
-      showLoading(false);
-      return true;
-    } catch (e) {
-      alert("連線發生錯誤，請稍後再試。");
-      showLoading(false);
-      return false;
+    );
+  }
+
+  function deleteFridge(code) {
+    if (!confirm(`確定要停用並移除冰箱「${code}」嗎？`)) return;
+    if (document.getElementById("editFridgeOldCode").value === code) {
+      cancelEditFridge();
     }
+    const prevFridges = state.fridges.map(f => ({ ...f }));
+    state.fridges = state.fridges.filter(f => f.code !== code);
+    renderAdminFridgeList();
+    renderDashboard();
+
+    postData(
+      { action: "DELETE_FRIDGE", code, pin: state.pin },
+      {
+        optimistic: true,
+        onError: (msg) => {
+          state.fridges = prevFridges;
+          renderAdminFridgeList();
+          renderDashboard();
+          alert(msg || "停用冰箱失敗");
+        }
+      }
+    );
+  }
+
+  function postData(payload, opts = {}) {
+    if (opts.optimistic) {
+      enqueueBackgroundPost(payload, opts.onError, opts.onSuccess);
+      return true;
+    }
+
+    return new Promise((resolve) => {
+      state.syncQueue.push({
+        payload,
+        onServerError: (msg) => {
+          if (typeof opts.onError === "function") opts.onError(msg);
+          resolve(false);
+        },
+        onServerSuccess: (data) => {
+          if (typeof opts.onSuccess === "function") opts.onSuccess(data);
+          resolve(true);
+        }
+      });
+      updateSyncPill();
+      drainSyncQueue();
+    });
   }
 
   function showLoading(show) {
