@@ -309,7 +309,15 @@
           <button type="button" onclick="addFridge()" class="w-full bg-blue-900 hover:bg-blue-800 text-white text-sm font-bold py-2 rounded">新增至設備清單</button>
         </div>
 
-        <div class="divide-y text-sm border rounded-lg px-3 bg-white" id="adminFridgeList"></div>
+        <div class="space-y-1.5">
+          <p class="text-xs font-bold text-slate-700">啟用中設備（顯示於登記與簽核）</p>
+          <div class="divide-y text-sm border rounded-lg px-3 bg-white" id="adminFridgeList"></div>
+        </div>
+
+        <div class="space-y-1.5">
+          <p class="text-xs font-bold text-amber-800">已暫停設備（登記與簽核已隱藏，可隨時恢復啟用）</p>
+          <div class="divide-y text-sm border border-amber-200 rounded-lg px-3 bg-amber-50/40" id="adminPausedFridgeList"></div>
+        </div>
 
         <div id="editFridgeBox" class="hidden bg-amber-50 border border-amber-300 p-3.5 rounded-lg space-y-2.5">
           <div class="flex justify-between items-center">
@@ -376,6 +384,7 @@
     staffList: [],
     areas: [],
     fridges: [],
+    pausedFridges: [],
     logs: [],
     syncQueue: [],
     isSyncing: false,
@@ -388,6 +397,7 @@
         staffList: state.staffList,
         areas: state.areas,
         fridges: state.fridges,
+        pausedFridges: state.pausedFridges,
         logs: state.logs,
         savedAt: Date.now()
       }));
@@ -402,7 +412,8 @@
       if (!parsed || !Array.isArray(parsed.staffList)) return false;
       state.staffList = parsed.staffList || [];
       state.areas = parsed.areas || [];
-      state.fridges = parsed.fridges || [];
+      state.fridges = (parsed.fridges || []).filter(f => (f.status || "啟用") === "啟用");
+      state.pausedFridges = parsed.pausedFridges || [];
       state.logs = parsed.logs || [];
       syncSignableFlagsToStaffList();
       return true;
@@ -792,18 +803,17 @@
   async function fetchAllData() {
     const res = await fetch(GAS_URL, { cache: "no-store" });
     const data = await res.json();
-    // 若目前有未寫入完畢的本地樂觀變更，不讓背景拉取蓋掉正在排隊的項目
     if (state.syncQueue.length === 0 && !state.isSyncing) {
       state.staffList = data.staffList || [];
       syncSignableFlagsToStaffList();
       state.areas = data.areas || [];
-      state.fridges = data.fridges || [];
+      state.fridges = (data.fridges || []).filter(f => (f.status || "啟用") === "啟用");
+      state.pausedFridges = data.pausedFridges || [];
       state.logs = data.logs || [];
       saveDataCache();
     }
   }
 
-  // 頁面載入即在背景預抓資料，讓登入瞬間完成、不轉圈
   async function prefetchDataInBackground() {
     try {
       await fetchAllData();
@@ -819,9 +829,7 @@
         renderAreaDropdowns();
         renderDashboard();
       }
-    } catch (e) {
-      // 背景預抓失敗不干擾登入頁
-    }
+    } catch (e) {}
   }
 
   function enterAppAfterAuth(inputVal, pin, matchedStaff = null) {
@@ -860,7 +868,6 @@
       openSignatureModal(false);
     }
 
-    // 登入後在背景靜默更新最新資料（不跳全螢幕遮罩）
     prefetchDataInBackground();
   }
 
@@ -874,7 +881,6 @@
       return alert("請輸入主管 PIN 碼！");
     }
 
-    // 若快取已有員工名單，直接毫秒級登入、完全不停頓
     if (state.staffList.length > 0) {
       if (state.role === "staff") {
         const matchedStaff = state.staffList.find(s => String(s.empId).trim() === inputVal);
@@ -892,7 +898,6 @@
       }
     }
 
-    // 僅在第一次開啟且完全沒有快取時才拉取一次名單
     showLoading(true);
     try {
       await fetchAllData();
@@ -1091,7 +1096,7 @@
 
     if (targetFridges.length === 0) {
       const areaText = areaVal === "ALL" ? "全部區域" : areaVal;
-      return { ok: false, message: `【防呆提醒】${dateVal}（${areaText}）沒有可檢查的冰箱設備，無法簽核！` };
+      return { ok: false, message: `【防呆提醒】${dateVal}（${areaText}）沒有啟用中的冰箱設備，無法簽核！` };
     }
 
     const dayLogs = state.logs.filter(l => {
@@ -1154,9 +1159,10 @@
     const areaVal = state.selectedArea;
     const areaLabel = areaVal === "ALL" ? "全部區域" : areaVal;
 
+    const activeFridges = state.fridges.filter(f => (f.status || "啟用") === "啟用");
     const filteredFridges = areaVal === "ALL"
-      ? state.fridges
-      : state.fridges.filter(f => (f.area || "未分類區域") === areaVal);
+      ? activeFridges
+      : activeFridges.filter(f => (f.area || "未分類區域") === areaVal);
 
     const dayLogs = state.logs.filter(l => l.date === dateVal);
     const areaSign = getAreaSignInfo(dateVal, areaVal);
@@ -1198,7 +1204,7 @@
     grid.innerHTML = "";
 
     if (filteredFridges.length === 0) {
-      grid.innerHTML = `<div class="col-span-full bg-white p-6 rounded-xl border text-center text-sm text-slate-500">此區域目前尚未設定冰箱設備</div>`;
+      grid.innerHTML = `<div class="col-span-full bg-white p-6 rounded-xl border text-center text-sm text-slate-500">此區域目前沒有啟用中的冰箱設備</div>`;
     }
 
     filteredFridges.forEach(f => {
@@ -1807,7 +1813,7 @@
       row.innerHTML = `
         <div>
           <span class="font-bold text-slate-800">${a}</span>
-          <span class="text-xs text-slate-500 ml-1">(${count} 台冰箱)</span>
+          <span class="text-xs text-slate-500 ml-1">(${count} 台啟用冰箱)</span>
         </div>
         <div class="flex gap-2">
           <button type="button" onclick='renameArea(${JSON.stringify(a)})' class="text-xs text-blue-700 font-bold hover:underline">修改名稱</button>
@@ -1852,10 +1858,14 @@
 
     const prevAreas = [...state.areas];
     const prevFridges = state.fridges.map(f => ({ ...f }));
+    const prevPaused = state.pausedFridges.map(f => ({ ...f }));
     const prevSelectedArea = state.selectedArea;
 
     state.areas = state.areas.map(a => (a === oldName ? trimmed : a));
     state.fridges.forEach(f => {
+      if (f.area === oldName) f.area = trimmed;
+    });
+    state.pausedFridges.forEach(f => {
       if (f.area === oldName) f.area = trimmed;
     });
     if (state.selectedArea === oldName) state.selectedArea = trimmed;
@@ -1871,6 +1881,7 @@
         onError: (msg) => {
           state.areas = prevAreas;
           state.fridges = prevFridges;
+          state.pausedFridges = prevPaused;
           state.selectedArea = prevSelectedArea;
           saveDataCache();
           renderAreaDropdowns();
@@ -1953,10 +1964,18 @@
     if (!code || !name) return alert("請完整填寫冰箱代碼與名稱！");
 
     const prevFridges = state.fridges.map(f => ({ ...f }));
-    const idx = state.fridges.findIndex(f => f.code === oldCode);
-    if (idx > -1) {
-      state.fridges[idx] = { area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp };
+    const prevPaused = state.pausedFridges.map(f => ({ ...f }));
+
+    const activeIdx = state.fridges.findIndex(f => f.code === oldCode);
+    if (activeIdx > -1) {
+      state.fridges[activeIdx] = { ...state.fridges[activeIdx], area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp, status: "啟用" };
+    } else {
+      const pausedIdx = state.pausedFridges.findIndex(f => f.code === oldCode);
+      if (pausedIdx > -1) {
+        state.pausedFridges[pausedIdx] = { ...state.pausedFridges[pausedIdx], area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp, status: "暫停" };
+      }
     }
+
     saveDataCache();
     cancelEditFridge();
     renderAdminFridgeList();
@@ -1978,6 +1997,7 @@
         optimistic: true,
         onError: (msg) => {
           state.fridges = prevFridges;
+          state.pausedFridges = prevPaused;
           saveDataCache();
           renderAdminFridgeList();
           renderDashboard();
@@ -1989,23 +2009,53 @@
 
   function renderAdminFridgeList() {
     const list = document.getElementById("adminFridgeList");
+    const pausedList = document.getElementById("adminPausedFridgeList");
     list.innerHTML = "";
-    state.fridges.forEach(f => {
-      const row = document.createElement("div");
-      row.className = "py-2.5 flex justify-between items-center gap-2";
-      row.innerHTML = `
-        <div>
-          <span class="text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mr-1">${f.area || "未分類"}</span>
-          <span class="font-bold text-blue-900">${f.code}</span> ${f.name}
-          <span class="text-xs text-slate-500 ml-1">(${formatFridgeStandard(f)})</span>
-        </div>
-        <div class="flex gap-2 shrink-0">
-          <button type="button" onclick='startEditFridge(${JSON.stringify(f)})' class="text-xs text-blue-700 font-bold hover:underline">編輯設備</button>
-          <button type="button" onclick='deleteFridge(${JSON.stringify(f.code)})' class="text-xs text-red-600 font-bold hover:underline">停用</button>
-        </div>
-      `;
-      list.appendChild(row);
-    });
+    pausedList.innerHTML = "";
+
+    const activeFridges = state.fridges.filter(f => (f.status || "啟用") === "啟用");
+    if (activeFridges.length === 0) {
+      list.innerHTML = `<div class="py-3 text-center text-xs text-slate-400">目前沒有啟用中的冰箱設備</div>`;
+    } else {
+      activeFridges.forEach(f => {
+        const row = document.createElement("div");
+        row.className = "py-2.5 flex justify-between items-center gap-2";
+        row.innerHTML = `
+          <div>
+            <span class="text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mr-1">${f.area || "未分類"}</span>
+            <span class="font-bold text-blue-900">${f.code}</span> ${f.name}
+            <span class="text-xs text-slate-500 ml-1">(${formatFridgeStandard(f)})</span>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            <button type="button" onclick='startEditFridge(${JSON.stringify(f)})' class="text-xs text-blue-700 font-bold hover:underline">編輯設備</button>
+            <button type="button" onclick='toggleFridgeStatus(${JSON.stringify(f.code)}, "暫停")' class="text-xs text-amber-700 font-bold hover:underline">暫停</button>
+          </div>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    if (!state.pausedFridges || state.pausedFridges.length === 0) {
+      pausedList.innerHTML = `<div class="py-3 text-center text-xs text-slate-400">目前沒有已暫停的冰箱設備</div>`;
+    } else {
+      state.pausedFridges.forEach(f => {
+        const row = document.createElement("div");
+        row.className = "py-2.5 flex justify-between items-center gap-2 opacity-90";
+        row.innerHTML = `
+          <div>
+            <span class="text-[11px] bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded mr-1 font-bold">暫停中</span>
+            <span class="text-[11px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mr-1">${f.area || "未分類"}</span>
+            <span class="font-bold text-slate-700">${f.code}</span> ${f.name}
+            <span class="text-xs text-slate-500 ml-1">(${formatFridgeStandard(f)})</span>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            <button type="button" onclick='startEditFridge(${JSON.stringify(f)})' class="text-xs text-blue-700 font-bold hover:underline">編輯</button>
+            <button type="button" onclick='toggleFridgeStatus(${JSON.stringify(f.code)}, "啟用")' class="text-xs text-emerald-700 font-bold hover:underline">恢復啟用</button>
+          </div>
+        `;
+        pausedList.appendChild(row);
+      });
+    }
   }
 
   function addFridge() {
@@ -2017,7 +2067,7 @@
     if (!code || !name) return alert("請完整填寫冰箱代碼與名稱！");
 
     const prevFridges = state.fridges.map(f => ({ ...f }));
-    state.fridges.push({ area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp });
+    state.fridges.push({ area, code, name, type, minTemp: range.minTemp, maxTemp: range.maxTemp, status: "啟用" });
     saveDataCache();
     document.getElementById("newCode").value = "";
     document.getElementById("newName").value = "";
@@ -2048,27 +2098,49 @@
     );
   }
 
-  function deleteFridge(code) {
-    if (!confirm(`確定要停用並移除冰箱「${code}」嗎？`)) return;
-    if (document.getElementById("editFridgeOldCode").value === code) {
+  function toggleFridgeStatus(code, nextStatus) {
+    const isPausing = nextStatus === "暫停";
+    const promptMsg = isPausing
+      ? `確定要暫停冰箱「${code}」嗎？\n暫停後會隱藏起來，登記與簽核時不會看到，之後可隨時恢復啟用。`
+      : `確定要恢復啟用冰箱「${code}」嗎？\n恢復後將重新顯示於測溫登記清單中。`;
+    if (!confirm(promptMsg)) return;
+
+    if (isPausing && document.getElementById("editFridgeOldCode").value === code) {
       cancelEditFridge();
     }
+
     const prevFridges = state.fridges.map(f => ({ ...f }));
-    state.fridges = state.fridges.filter(f => f.code !== code);
+    const prevPaused = state.pausedFridges.map(f => ({ ...f }));
+
+    if (isPausing) {
+      const target = state.fridges.find(f => f.code === code);
+      state.fridges = state.fridges.filter(f => f.code !== code);
+      if (target && !state.pausedFridges.some(f => f.code === code)) {
+        state.pausedFridges.push({ ...target, status: "暫停" });
+      }
+    } else {
+      const target = state.pausedFridges.find(f => f.code === code);
+      state.pausedFridges = state.pausedFridges.filter(f => f.code !== code);
+      if (target && !state.fridges.some(f => f.code === code)) {
+        state.fridges.push({ ...target, status: "啟用" });
+      }
+    }
+
     saveDataCache();
     renderAdminFridgeList();
     renderDashboard();
 
     postData(
-      { action: "DELETE_FRIDGE", code, pin: state.pin },
+      { action: "TOGGLE_FRIDGE", code, status: nextStatus, pin: state.pin },
       {
         optimistic: true,
         onError: (msg) => {
           state.fridges = prevFridges;
+          state.pausedFridges = prevPaused;
           saveDataCache();
           renderAdminFridgeList();
           renderDashboard();
-          alert(msg || "停用冰箱失敗");
+          alert(msg || "更新冰箱狀態失敗");
         }
       }
     );
